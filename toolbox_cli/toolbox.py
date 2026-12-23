@@ -1,5 +1,6 @@
 import argparse
 import os
+import shutil
 import sys
 
 # Ensure parent directory is in path to import package
@@ -36,6 +37,7 @@ GROUPS = [
     ("grp_data", (7, 8)),
     ("grp_images", (9, 10, 11, 12)),
     ("grp_video", (13,)),
+    ("grp_diagrams", (14,)),
 ]
 
 def describe_formats(converter):
@@ -49,10 +51,12 @@ def get_diagnostics():
     ffmpeg_ok, office_ok, python_deps = check_system_dependencies()
     missing = [name for name, ok in python_deps.items() if not ok]
     office_label = "diag_office" if sys.platform.startswith("win") else "diag_libre"
+    java_ok = shutil.which("java") is not None
     status = lambda ok: get_text("diag_ok" if ok else "diag_missing")
     return [
         (get_text("diag_ffmpeg"), ffmpeg_ok, status(ffmpeg_ok)),
         (get_text(office_label), office_ok, status(office_ok)),
+        ("Java", java_ok, status(java_ok)),
         (get_text("diag_python"), not missing,
          f"{get_text('diag_missing_libs')}: {', '.join(missing)}" if missing else status(True)),
     ]
@@ -88,7 +92,7 @@ def show_menu():
         for c in converters:
             count = len(get_matching_files(c.input_extensions))
             # Tools without files in this folder are dimmed
-            table.add_row(str(c.id), c.name, describe_formats(c), str(count), style=None if count else "dim")
+            table.add_row(str(c.id), c.name, describe_formats(c), str(count), style=None if count or c.works_without_files else "dim")
     table.add_row("0", get_text("exit_opt"))
     console.print(table)
 
@@ -126,7 +130,7 @@ def main():
 
         converter = get_converter_by_id(choice)
         files = get_matching_files(converter.input_extensions)
-        if not files:
+        if not files and not converter.works_without_files:
             print_error(get_text("err_no_files"))
         else:
             try:

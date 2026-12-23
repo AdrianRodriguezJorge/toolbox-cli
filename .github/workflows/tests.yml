@@ -40,5 +40,11 @@ jobs:
         run: python -m pip install .
       - name: Check the tb command
         run: tb --version
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Download PlantUML with tb's own code
+        run: python -c "from toolbox_cli.plantuml import download_jar; download_jar()"
       - name: Run tests
         run: python -m unittest discover -v tests

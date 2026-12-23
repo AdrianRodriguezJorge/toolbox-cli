@@ -18,6 +18,7 @@ from .base import (
     ask
 )
 from .i18n import get_text
+from .plantuml import PlantumlConverter
 
 
 def _size_change(orig_size, new_size):
@@ -1357,7 +1358,8 @@ CONVERTERS = [
     ImageToIcoConverter(),
     PdfToImageConverter(),
     ImageCompressionConverter(),
-    VideoCompressionConverter()
+    VideoCompressionConverter(),
+    PlantumlConverter()
 ]
 
 def get_converter_by_id(cid: int):
