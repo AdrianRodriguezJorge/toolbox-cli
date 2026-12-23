@@ -48,3 +48,13 @@ jobs:
         run: python -c "from toolbox_cli.plantuml import download_jar; download_jar()"
       - name: Run tests
         run: python -m unittest discover -v tests
+
+  # What a user does: unzip, run install.bat, open a new terminal, use tb and uninstall it
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install, use and uninstall
+        shell: pwsh
+        run: ./tests/check_installer.ps1

@@ -1,5 +1,6 @@
 """PlantUML diagrams: conversion with the official Java program and pasted code."""
 import hashlib
+import http.client
 import os
 import re
 import shutil
@@ -23,10 +24,10 @@ from .base import (
 from .config import load_config, save_config
 from .i18n import get_text
 
-# MIT edition of PlantUML. Update the three values together.
+# MIT edition of PlantUML. Update the version, the hash and the size together.
 JAR_VERSION = "1.2026.10"
 JAR_SHA256 = "30a66b81a16127fd3ec560992f31964fe9ae3f1233c614ef4558a4558a21489e"
-JAR_SIZE_MB = 18
+JAR_SIZE = 18292750
 JAR_URL = f"https://github.com/plantuml/plantuml/releases/download/v{JAR_VERSION}/plantuml-mit-{JAR_VERSION}.jar"
 JAR_FILE = os.path.join(os.path.expanduser("~"), ".toolbox_cli", "plantuml.jar")
 
@@ -46,18 +47,50 @@ def find_jar():
     return None
 
 
+def _download(url, path, size):
+    """Download a file of a known size, continuing where it was if the connection is cut."""
+    done = 0
+    without_progress = 0
+    show_progress = sys.stdout.isatty()
+    with open(path, "wb") as f:
+        while done < size:
+            start = done
+            error = None
+            request = urllib.request.Request(url, headers={"Range": f"bytes={done}-"} if done else {})
+            try:
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    if done and response.status != 206:
+                        # The server sends the whole file again
+                        f.seek(0)
+                        f.truncate()
+                        done = 0
+                    # Python does not raise an error when a download ends too soon
+                    for block in iter(lambda: response.read(1 << 16), b""):
+                        f.write(block)
+                        done += len(block)
+                        if show_progress:
+                            print(f"\r  {min(100, done * 100 // size)} %", end="", flush=True)
+            except (OSError, http.client.HTTPException) as e:
+                error = e
+            if done < size:
+                without_progress = without_progress + 1 if done <= start else 0
+                if without_progress == 3:
+                    raise OSError(get_text("puml_cut_download", e=error or "")) from error
+                time.sleep(1)
+    if show_progress:
+        print()
+
+
 def download_jar():
     """Download PlantUML, check that it is the expected file and return its path."""
     print_info(get_text("puml_downloading", url=JAR_URL))
     os.makedirs(os.path.dirname(JAR_FILE), exist_ok=True)
     partial = JAR_FILE + ".part"
-    digest = hashlib.sha256()
     try:
-        with urllib.request.urlopen(JAR_URL, timeout=30) as response, open(partial, "wb") as f:
-            for block in iter(lambda: response.read(1 << 16), b""):
-                f.write(block)
-                digest.update(block)
-        if digest.hexdigest() != JAR_SHA256:
+        _download(JAR_URL, partial, JAR_SIZE)
+        with open(partial, "rb") as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+        if digest != JAR_SHA256:
             raise ValueError(get_text("puml_bad_download"))
         os.replace(partial, JAR_FILE)
     finally:
@@ -73,7 +106,7 @@ def ensure_jar():
     if jar:
         return jar
     print_info(get_text("puml_missing"))
-    answer = ask(get_text("puml_get_prompt", size=JAR_SIZE_MB), ["0", "1", "2"], default="1")
+    answer = ask(get_text("puml_get_prompt", size=round(JAR_SIZE / 1e6)), ["0", "1", "2"], default="1")
     if answer == "0":
         raise BackToMenu
     if answer == "1":

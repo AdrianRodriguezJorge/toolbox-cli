@@ -330,7 +330,7 @@ class PlantumlSetupTests(ToolTestCase):
     def test_download_is_verified(self):
         jar = os.path.join(os.getcwd(), "sub", "plantuml.jar")
         good = hashlib.sha256(b"jar").hexdigest()
-        with mock.patch.object(plantuml, "JAR_FILE", jar), \
+        with mock.patch.object(plantuml, "JAR_FILE", jar), mock.patch.object(plantuml, "JAR_SIZE", 3), \
                 mock.patch("urllib.request.urlopen", side_effect=lambda *a, **k: io.BytesIO(b"jar")):
             with self.assertRaises(ValueError):
                 plantuml.download_jar()
@@ -343,6 +343,36 @@ class PlantumlSetupTests(ToolTestCase):
                     mock.patch.dict(os.environ, {"APPDATA": os.getcwd()}):
                 uninstall_deps.remove_configs("en")
             self.assertFalse(os.path.exists("sub"))
+
+    def test_download_continues_after_a_cut(self):
+        content = bytes(range(100))
+        starts = []
+
+        def server(ranges):
+            def urlopen(request, timeout):
+                start = int(request.get_header("Range", "bytes=0-")[6:-1])
+                starts.append(start)
+                start = start if ranges else 0
+                # The first answer is cut after 40 bytes, without any error
+                response = io.BytesIO(content[start:] if len(starts) > 1 else content[:40])
+                response.status = 206 if start else 200
+                return response
+            return urlopen
+
+        for ranges in (True, False):
+            starts.clear()
+            with self.subTest(ranges=ranges), mock.patch("time.sleep"), \
+                    mock.patch("urllib.request.urlopen", side_effect=server(ranges)):
+                plantuml._download("https://example.com/f", "file", 100)
+                self.assertEqual(starts, [0, 40])
+                with open("file", "rb") as f:
+                    self.assertEqual(f.read(), content)
+
+        with mock.patch("time.sleep"), \
+                mock.patch("urllib.request.urlopen", side_effect=OSError("no network")) as urlopen:
+            with self.assertRaisesRegex(OSError, "no network"):
+                plantuml._download("https://example.com/f", "file", 100)
+            self.assertEqual(urlopen.call_count, 3)
 
     def test_only_a_single_result_is_opened(self):
         for created, opened in ((["a.png"], 1), (["a.png", "a_1.png"], 0)):
