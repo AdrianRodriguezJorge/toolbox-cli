@@ -159,6 +159,7 @@ toolbox-cli/
 ├── tests/                  # Automated tests
 ├── .github/workflows/      # Tests on Windows and Linux, and publication on PyPI
 ├── pyproject.toml          # Package metadata
+├── setup.cfg               # License of the package
 ├── install.bat             # Windows installer
 ├── uninstall.bat           # Windows uninstaller
 └── tb.cmd                  # The tb command when installed with install.bat
