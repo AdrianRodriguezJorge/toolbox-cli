@@ -5,7 +5,8 @@ cls
 
 rem Ensure Python is available
 set "PYTHON_CMD=python"
-where python >nul 2>nul
+rem Run it: the Microsoft Store alias exists but is not a real Python
+python -c "" >nul 2>nul
 if %errorlevel% equ 0 goto :run_uninstaller
 
 rem Try to auto-detect Python in local AppData

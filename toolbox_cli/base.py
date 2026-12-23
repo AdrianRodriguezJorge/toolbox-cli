@@ -91,6 +91,15 @@ def get_unique_output_path(original_filename, target_extension):
         counter += 1
     return new_filename
 
+def get_unique_dir_path(dir_path):
+    """Generate a unique directory path adding incremental suffixes if a collision exists."""
+    counter = 1
+    new_path = dir_path
+    while os.path.exists(new_path):
+        new_path = f"{dir_path}_{counter}"
+        counter += 1
+    return new_path
+
 def select_files_to_convert(files, tool_name=""):
     """
     Shows a selective list for the user to choose to convert all files or a single one.

@@ -2,10 +2,12 @@ import os
 import sys
 import json
 import shutil
-import subprocess
 
 # Config path
 CONFIG_FILE = os.path.expanduser("~/.toolbox_cli.json")
+
+# User environment variables (under HKEY_CURRENT_USER)
+ENV_KEY = "Environment"
 
 # Separator and formatting constants
 SEPARATOR_MAIN = "=" * 70
@@ -74,22 +76,40 @@ def msg(key, lang):
     return _MSGS.get(lang, _MSGS["en"]).get(key, key)
 
 
+def strip_path_entry(path_value, target_dir):
+    """Return path_value without the entries that point exactly to target_dir."""
+    def normalize(entry):
+        return os.path.normcase(os.path.normpath(os.path.expandvars(entry.strip().strip('"'))))
+
+    target = normalize(target_dir)
+    return ";".join(e for e in path_value.split(";") if not e.strip() or normalize(e) != target)
+
+
+def notify_environment_change():
+    """Tell Windows that environment variables changed, so new terminals see it."""
+    import ctypes
+    # HWND_BROADCAST, WM_SETTINGCHANGE, SMTO_ABORTIFHUNG
+    ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "Environment", 0x0002, 1000, None)
+
+
 def remove_path(target_dir, lang):
-    # Use PowerShell like the batch script to update the user PATH safely
+    """Remove target_dir from the user PATH, keeping every other entry untouched."""
     try:
-        safe_target = target_dir.replace("'", "'" )
-        ps_cmd = (
-            f"$path = [Environment]::GetEnvironmentVariable('PATH','User');"
-            f"if ($path -like '*{target_dir}*') {{ $newPath = $path -replace [regex]::Escape('{target_dir}') + ';?', ''; [Environment]::SetEnvironmentVariable('PATH',$newPath,'User'); Write-Host('UPDATED') }} else {{ Write-Host('NOTFOUND') }}"
-        )
-        result = subprocess.run(["powershell", "-Command", ps_cmd], capture_output=True, text=True)
-        out = (result.stdout or "").strip()
-        if "UPDATED" in out:
-            print(msg("path_updated", lang))
-            return True
-        else:
-            print(msg("path_not_found", lang))
-            return False
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, ENV_KEY, 0,
+                            winreg.KEY_READ | winreg.KEY_SET_VALUE) as key:
+            try:
+                current, value_type = winreg.QueryValueEx(key, "Path")
+            except FileNotFoundError:
+                current, value_type = "", winreg.REG_EXPAND_SZ
+            updated = strip_path_entry(current, target_dir)
+            if updated == current:
+                print(msg("path_not_found", lang))
+                return False
+            winreg.SetValueEx(key, "Path", 0, value_type, updated)
+        notify_environment_change()
+        print(msg("path_updated", lang))
+        return True
     except Exception:
         print(msg("error", lang))
         return False

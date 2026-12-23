@@ -1,3 +1,4 @@
+import io
 import os
 import sys
 import subprocess
@@ -7,6 +8,7 @@ from .base import (
     BaseConverter,
     get_matching_files,
     get_unique_output_path,
+    get_unique_dir_path,
     select_files_to_convert,
     print_info,
     print_success,
@@ -18,6 +20,56 @@ from .i18n import get_text
 
 if HAS_RICH:
     from rich.prompt import Prompt, IntPrompt
+
+
+def _open_image(filename):
+    """Open an image with Pillow, rasterizing SVG files first (Pillow cannot read them)."""
+    from PIL import Image
+    if os.path.splitext(filename)[1].lower() != ".svg":
+        return Image.open(filename)
+
+    import fitz  # PyMuPDF
+    with fitz.open(filename) as doc:
+        page = doc[0]
+        zoom = 256 / max(page.rect.width, page.rect.height)
+        pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=True)
+        return Image.open(io.BytesIO(pix.tobytes("png"))).convert("RGBA")
+
+
+def _read_csv(filename):
+    """
+    Read a CSV detecting its encoding and delimiter. Columns become numeric only when
+    no information is lost, so values like '00123' or long IDs are kept as text.
+    """
+    import pandas as pd
+
+    with open(filename, "rb") as f:
+        raw = f.read()
+    for encoding in ("utf-8-sig", "cp1252", "latin-1"):
+        try:
+            text = raw.decode(encoding)
+            break
+        except UnicodeDecodeError:
+            continue
+
+    # The header decides the delimiter; quoted names may contain any character
+    header = next((line for line in text.splitlines() if line.strip()), "")
+    header = re.sub(r'"[^"]*"', "", header)
+    delimiter = max(",;\t|", key=header.count)
+
+    df = pd.read_csv(io.StringIO(text), sep=delimiter, dtype=str)
+    for col in df.columns:
+        values = df[col].dropna().str.strip()
+        if values.empty:
+            continue
+        is_number = values.str.fullmatch(r"-?(0|[1-9]\d*)(\.\d+)?([eE][+-]\d+)?").all()
+        # Excel only keeps 15 significant digits
+        has_long_int = values.str.fullmatch(r"-?\d{16,}").any()
+        if is_number and not has_long_int:
+            df[col] = pd.to_numeric(df[col])
+        elif values.str.lower().isin(["true", "false"]).all():
+            df[col] = df[col].str.strip().str.lower().map({"true": True, "false": False})
+    return df
 
 # ==========================================
 # 1. Image to ICO Converter
@@ -58,7 +110,7 @@ class ImageToIcoConverter(BaseConverter):
                 output_path = get_unique_output_path(filename, ".ico")
                 print_info(get_text("status_converting", input=filename, output=os.path.basename(output_path)))
                 
-                img = Image.open(filename)
+                img = _open_image(filename)
                 
                 # Create a square canvas to avoid distortion
                 width, height = img.size
@@ -559,7 +611,7 @@ class CsvToExcelConverter(BaseConverter):
                 output_path = get_unique_output_path(filename, ".xlsx")
                 print_info(get_text("status_converting", input=filename, output=os.path.basename(output_path)))
                 
-                df = pd.read_csv(filename, encoding="utf-8")
+                df = _read_csv(filename)
                 
                 # Write to Excel format using openpyxl engine
                 with pd.ExcelWriter(output_path, engine="openpyxl") as writer:
@@ -753,7 +805,6 @@ class MarkdownToHtmlConverter(BaseConverter):
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{page_title}</title>
     <meta name="description" content="Generated from {filename} by Toolbox CLI.">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Fira+Code&display=swap" rel="stylesheet">
     <style>
         {premium_css}
     </style>
@@ -913,7 +964,7 @@ class ImageCompressionConverter(BaseConverter):
         for filename in selected_files:
             try:
                 name, ext = os.path.splitext(filename)
-                output_path = get_unique_output_path(f"{name}_compressed", ext.lower())
+                output_path = get_unique_output_path(f"{name}_compressed{ext}", ext.lower())
                 print_info(get_text("status_converting", input=filename, output=os.path.basename(output_path)))
                 
                 img = Image.open(filename)
@@ -1001,7 +1052,7 @@ class VideoCompressionConverter(BaseConverter):
         for filename in selected_files:
             try:
                 name, _ = os.path.splitext(filename)
-                output_path = get_unique_output_path(f"{name}_compressed", ".mp4")
+                output_path = get_unique_output_path(f"{name}_compressed.mp4", ".mp4")
                 print_info(get_text("status_converting", input=filename, output=os.path.basename(output_path)))
                 
                 # Run local FFmpeg subprocess cleanly
@@ -1297,13 +1348,14 @@ class PdfToImageFolderConverter(BaseConverter):
                 pdf_basename = os.path.basename(filename)
                 pdf_name, _ = os.path.splitext(pdf_basename)
                 
-                # Create directory named after the PDF in current working directory
-                output_dir = os.path.join(os.getcwd(), pdf_name)
-                os.makedirs(output_dir, exist_ok=True)
-                
-                print_info(get_text("status_extracting_pages", input=pdf_basename, output=pdf_name))
-                
                 doc = fitz.open(filename)
+                
+                # Create a new directory named after the PDF, never reusing an existing one
+                output_dir = get_unique_dir_path(os.path.join(os.getcwd(), pdf_name))
+                os.makedirs(output_dir)
+                
+                print_info(get_text("status_extracting_pages", input=pdf_basename, output=os.path.basename(output_dir)))
+                
                 total_pages = len(doc)
                 
                 # Determine padding size based on page count (e.g. 01 for <100 pages, 001 for >=100 pages)

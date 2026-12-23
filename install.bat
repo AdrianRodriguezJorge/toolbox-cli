@@ -8,7 +8,8 @@ echo ======================================================================
 
 rem 1. Check if Python is installed
 set "PYTHON_CMD=python"
-where python >nul 2>nul
+rem Run it: the Microsoft Store alias exists but is not a real Python
+python -c "" >nul 2>nul
 if %errorlevel% equ 0 goto :run_installer
 
 rem Try to auto-detect Python in local AppData
