@@ -9,7 +9,7 @@ description = "Convert and compress documents, spreadsheets, images and videos l
 readme = "README.md"
 requires-python = ">=3.8"
 license = { text = "MIT" }
-authors = [{ name = "Adrian Rodriguez Jorge" }]
+authors = [{ name = "Adrián Rodríguez Jorge" }]
 keywords = ["cli", "converter", "compression", "pdf", "markdown", "plantuml", "offline"]
 classifiers = [
     "Environment :: Console",
