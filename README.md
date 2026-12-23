@@ -63,7 +63,8 @@ toolbox-cli/
 │   ├── i18n.py             # Dual-language translations (English & Spanish)
 │   ├── install_deps.py     # Silent Python packages installer
 │   ├── requirements.txt    # Python requirements manifest
-│   ├── tools.py            # Implementation of the 13 converter strategies
+│   ├── tools.py            # Implementation of the converter strategies
+│   ├── plantuml.py         # PlantUML diagrams (tool 14)
 │   └── toolbox.py          # Main CLI console runner interface
 ├── tests/                  # Automated tests
 ├── pyproject.toml          # Package metadata (pipx / pip installation)
@@ -83,7 +84,7 @@ toolbox-cli/
 * **🔒 Microsoft Office COM Isolation**: Word (`.docx`) and PowerPoint (`.pptx`) conversions run in an isolated background COM layer. You can convert files without interfering with or closing other Office applications.
 * **🛡️ Lockfile & Temp File Protection**: Automatically ignores OS and Office temporary/lock files (e.g., files starting with `~$`, `._`, `.tmp`, or `.~lock.`), preventing read errors.
 * **📂 Smart Collision Resolution**: Output files will never overwrite existing files. If a filename collision is detected, the script automatically appends an incremental numeric suffix (e.g., `file_1.pdf`, `file_2.pdf`).
-* **🌐 Offline by Design**: Requires no internet connection to run, making it ideal for highly secure corporate environments and air-gapped systems.
+* **🌐 Offline by Design**: Requires no internet connection to run (PlantUML is downloaded once, only if you ask for it), making it ideal for highly secure corporate environments and air-gapped systems.
 
 ---
 
@@ -104,6 +105,7 @@ toolbox-cli/
 | **11**| **PDF to Images** | `.pdf` | Folder of `.png` | Every page at **300 or 400 DPI** in its own new folder. |
 | **12**| **Image Compression** | `.png`, `.jpg`, `.webp` | Match Input | Space-saving adaptive compression (lossy and lossless modes). |
 | **13**| **Video Compression** | `.mp4`, `.mkv`, `.avi`, `.mov`... | `.mp4` (H.264 / H.265) | Quality-targeted local compression using FFmpeg. |
+| **14**| **PlantUML Diagram** | `.puml`, `.plantuml`, `.wsd` or pasted code | `.png`, `.svg`, `.txt` | 96 or 300 DPI images. A single result opens automatically. Graphviz is not needed. |
 
 ---
 
@@ -112,6 +114,7 @@ toolbox-cli/
 To leverage the full capability of all tools:
 1. **Microsoft Office** on Windows is required for Word ↔ PDF (tools 1 and 2) and for the old `.doc` and `.ppt` formats. On Linux and macOS, tools 1 and 2 use **LibreOffice** instead.
 2. **FFmpeg** (Installed and added to your system's PATH) is required for video compression (tool 13). Get it from [ffmpeg.org](https://ffmpeg.org/).
+3. **Java 11 or later** is required for PlantUML diagrams (tool 14). Get it from [adoptium.net](https://adoptium.net/). The first time, `tb` offers to download PlantUML itself (MIT edition, 18 MB) or to use a `.jar` file you already have.
 
 ---
 
@@ -143,7 +146,7 @@ The interface is available in English and Spanish. `install.bat` asks for it, an
 
 **Installed with pipx:** run `pipx uninstall local-toolbox-cli`.
 
-**Installed with `install.bat`:** run `uninstall.bat` from the installation folder. It removes the folder from your `PATH` and deletes your saved settings. Then delete the folder and open a new terminal. The Python packages stay installed, because other programs may use them.
+**Installed with `install.bat`:** run `uninstall.bat` from the installation folder. It removes the folder from your `PATH` and deletes your saved settings and the downloaded PlantUML. Then delete the folder and open a new terminal. The Python packages stay installed, because other programs may use them.
 
 ### Manual Uninstallation
 If `uninstall.bat` does not work:
@@ -188,6 +191,11 @@ If `uninstall.bat` does not work:
 - Add FFmpeg to your system PATH
 - Restart the terminal after installation
 - Verify with: `ffmpeg -version`
+
+### Issue: PlantUML diagrams not working
+**Solution**:
+- Install Java 11 or later from [adoptium.net](https://adoptium.net/) and verify it with `java -version`
+- Without an Internet connection, download the `.jar` file from [PlantUML](https://plantuml.com/download) on another computer and choose "I already have the .jar file"
 
 ### Issue: File conversion fails with permission error
 **Solution**:

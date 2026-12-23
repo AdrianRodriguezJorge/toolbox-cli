@@ -1,5 +1,8 @@
-"""One or more real conversions for each of the 13 tools."""
+"""One or more real conversions for each tool."""
 import datetime
+import hashlib
+import html
+import io
 import os
 import re
 import shutil
@@ -18,7 +21,7 @@ from docx import Document
 from PIL import Image
 from pptx import Presentation
 
-from toolbox_cli import tools
+from toolbox_cli import plantuml, tools, uninstall_deps
 from toolbox_cli.diagnostics import check_system_dependencies
 
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
@@ -153,9 +156,9 @@ class DocumentTests(ToolTestCase):
         with open("a.md", "w", encoding="utf-8") as f:
             f.write("# Título\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n```\ncode\n```\n")
         self.assertEqual(self.convert(6, "a.md"), (1, 0))
-        html = self.read("a.html")
+        page = self.read("a.html")
         for expected in ("<title>a</title>", "Título</h1>", "<td>1</td>", "<pre>", "code"):
-            self.assertIn(expected, html)
+            self.assertIn(expected, page)
 
 
 class DataTests(ToolTestCase):
@@ -261,6 +264,102 @@ class VideoTests(ToolTestCase):
     def test_13_without_ffmpeg(self):
         with mock.patch("shutil.which", return_value=None):
             self.assertEqual(self.convert(13, "clip.avi"), (0, 1))
+
+
+PUML = "@startuml\nclass Alpha\nclass Beta\nAlpha <|-- Beta\n@enduml\n"
+
+
+@unittest.skipUnless(shutil.which("java") and plantuml.find_jar(), "needs Java and PlantUML")
+class PlantumlTests(ToolTestCase):
+    def write(self, name, text=PUML):
+        with open(name, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def test_14_png_quality(self):
+        self.write("d.puml")
+        for answer in ("1", "2"):
+            self.assertEqual(self.convert(14, "d.puml", answers=f"1\n{answer}\n"), (1, 0))
+        with Image.open("d.png") as low, Image.open("d_1.png") as high:
+            self.assertGreater(high.width, low.width * 2.5)
+
+    def test_14_svg_and_text(self):
+        self.write("d.puml")
+        for answer, output in (("2", "d.svg"), ("3", "d.txt")):
+            with self.subTest(output):
+                self.assertEqual(self.convert(14, "d.puml", answers=answer + "\n"), (1, 0))
+                text = self.read(output)
+                self.assertIn("Alpha", text)
+                self.assertIn("Beta", text)
+                self.assertNotIn("Graphviz", text)
+
+    def test_14_file_name_is_never_a_command(self):
+        self.write("a&echo hacked>oops.puml" if not WINDOWS else "a&b (1).puml")
+        name, = os.listdir(".")
+        self.assertEqual(self.convert(14, name, answers="2\n"), (1, 0))
+        self.assertEqual(sorted(os.listdir(".")), sorted([name, name[:-5] + ".svg"]))
+
+    def test_14_several_diagrams_in_one_file(self):
+        self.write("two.puml", "@startuml\nA -> B\n@enduml\n\n@startuml other\nB -> A\n@enduml\n")
+        self.assertEqual(self.convert(14, "two.puml", answers="2\n"), (1, 0))
+        self.assertEqual(sorted(os.listdir(".")), ["two.puml", "two.svg", "two_other.svg"])
+
+    def test_14_wrong_diagram_leaves_no_image(self):
+        self.write("bad.puml", "@startuml\nthis is wrong ->\n@enduml\n")
+        self.write("good.puml")
+        self.assertEqual(self.convert(14, "bad.puml", "good.puml", answers="1\n1\n"), (1, 1))
+        self.assertEqual(sorted(os.listdir(".")), ["bad.puml", "good.png", "good.puml"])
+
+    def test_14_pasted_code(self):
+        # No tags, indented, with a Markdown fence and finished with a dot
+        code = "```plantuml\n    class Año\n    class Beta\n```\n.\nMi Clase\n2\n"
+        self.assertEqual(self.convert(14, answers=code), (1, 0))
+        self.assertEqual(self.read("Mi Clase.puml"), "@startuml\nclass Año\nclass Beta\n@enduml\n")
+        self.assertIn("Año", html.unescape(self.read("Mi Clase.svg")))
+
+
+class PlantumlSetupTests(ToolTestCase):
+    def test_clean_code(self):
+        self.assertEqual(plantuml.clean_code(" \n"), "")
+        self.assertEqual(plantuml.clean_code("%% note\nA -> B"), "@startuml\n' note\nA -> B\n@enduml\n")
+        self.assertEqual(plantuml.clean_code("@startmindmap\n* A"), "@startmindmap\n* A\n@endmindmap\n")
+        self.assertEqual(plantuml.clean_code(PUML), PUML)
+
+    def test_safe_name(self):
+        self.assertEqual(plantuml.safe_name('../a:b*"c" '), "abc")
+
+    def test_download_is_verified(self):
+        jar = os.path.join(os.getcwd(), "sub", "plantuml.jar")
+        good = hashlib.sha256(b"jar").hexdigest()
+        with mock.patch.object(plantuml, "JAR_FILE", jar), \
+                mock.patch("urllib.request.urlopen", side_effect=lambda *a, **k: io.BytesIO(b"jar")):
+            with self.assertRaises(ValueError):
+                plantuml.download_jar()
+            self.assertEqual(os.listdir("sub"), [])
+            with mock.patch.object(plantuml, "JAR_SHA256", good):
+                self.assertEqual(plantuml.download_jar(), jar)
+            self.assertEqual(os.listdir("sub"), ["plantuml.jar"])
+            with mock.patch.object(uninstall_deps, "PLANTUML_JAR", jar), \
+                    mock.patch.object(uninstall_deps, "CONFIG_FILE", "none.json"), \
+                    mock.patch.dict(os.environ, {"APPDATA": os.getcwd()}):
+                uninstall_deps.remove_configs("en")
+            self.assertFalse(os.path.exists("sub"))
+
+    def test_only_a_single_result_is_opened(self):
+        for created, opened in ((["a.png"], 1), (["a.png", "a_1.png"], 0)):
+            stdin = io.StringIO("@startuml\nA -> B\n@enduml\nname\n1\n1\n")
+            stdin.isatty = lambda: True
+            with self.subTest(created), mock.patch("sys.stdin", stdin), \
+                    mock.patch("shutil.which", return_value="java"), \
+                    mock.patch.object(plantuml, "_discard_pending_input"), \
+                    mock.patch.object(plantuml, "ensure_jar", return_value="x.jar"), \
+                    mock.patch.object(plantuml, "render", return_value=created), \
+                    mock.patch.object(plantuml, "open_file") as open_file:
+                self.assertEqual(plantuml.PlantumlConverter().convert([]), (1, 0))
+                self.assertEqual(open_file.call_count, opened)
+
+    def test_without_java(self):
+        with mock.patch("shutil.which", return_value=None):
+            self.assertEqual(self.convert(14, "a.puml"), (0, 1))
 
 
 class ErrorTests(ToolTestCase):

@@ -6,6 +6,9 @@ import shutil
 # Config path
 CONFIG_FILE = os.path.expanduser("~/.toolbox_cli.json")
 
+# PlantUML downloaded by tool 14
+PLANTUML_JAR = os.path.join(os.path.expanduser("~"), ".toolbox_cli", "plantuml.jar")
+
 # User environment variables (under HKEY_CURRENT_USER)
 ENV_KEY = "Environment"
 
@@ -127,6 +130,15 @@ def remove_configs(lang):
                 removed_any = True
             except Exception:
                 pass
+
+    if os.path.exists(PLANTUML_JAR):
+        try:
+            os.remove(PLANTUML_JAR)
+            print(msg("config_removed", lang), PLANTUML_JAR)
+            removed_any = True
+            os.rmdir(os.path.dirname(PLANTUML_JAR))  # only works if it is empty
+        except OSError:
+            pass
 
     if os.path.exists(CONFIG_FILE):
         try:

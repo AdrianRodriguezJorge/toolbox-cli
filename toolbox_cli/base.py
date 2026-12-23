@@ -50,12 +50,14 @@ def print_info(message):
     else:
         print(f"ℹ {message}")
 
-def ask(prompt, choices=None, default=""):
+def ask(prompt, choices=None, default="", keep_case=False):
     """Ask until the answer is valid. Pressing Enter returns the default."""
     text = f"{prompt} [{default}]: " if default else f"{prompt}: "
     while True:
         answer = console.input(escape(text)) if HAS_RICH else input(text)
-        answer = answer.strip().lower() or default
+        answer = answer.strip() or default
+        if not keep_case:
+            answer = answer.lower()
         if choices is None or answer in choices:
             return answer
         print_error(get_text("invalid_opt"))
@@ -133,10 +135,11 @@ def parse_selection(text, count):
         selected.update(range(first - 1, last))
     return sorted(selected)
 
-def select_files_to_convert(files, tool_name=""):
+def select_files_to_convert(files, tool_name="", extra=None):
     """
     Let the user choose one, several or all files. Raises BackToMenu if they choose to go back.
     In a non-interactive environment it returns every file.
+    'extra' is an additional (key, text) option of the tool: choosing it returns None.
     """
     if not files:
         return []
@@ -154,15 +157,21 @@ def select_files_to_convert(files, tool_name=""):
         table.add_column(get_text("filename"), style="bold white")
         for idx, f in enumerate(files, 1):
             table.add_row(str(idx), escape(f))
+        if extra:
+            table.add_row(extra[0].upper(), f"[bold yellow]{extra[1]}[/]")
         console.print(table)
     else:
         for idx, f in enumerate(files, 1):
             print(f" {idx} | {f}")
+        if extra:
+            print(f" {extra[0].upper()} | {extra[1]}")
 
     while True:
         answer = ask(get_text("select_file_prompt"))
         if answer == "0":
             raise BackToMenu
+        if extra and answer == extra[0]:
+            return None
         selection = parse_selection(answer, len(files))
         if selection:
             return [files[i] for i in selection]
@@ -171,6 +180,9 @@ def select_files_to_convert(files, tool_name=""):
 
 class BaseConverter(ABC):
     """Abstract Strategy interface for all modular converters."""
+
+    # True if the tool is also useful in a folder without matching files
+    works_without_files = False
 
     @property
     @abstractmethod

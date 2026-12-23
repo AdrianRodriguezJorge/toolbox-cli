@@ -144,6 +144,12 @@ class MenuTests(unittest.TestCase):
                 self.assertRaises(BackToMenu):
             base.select_files_to_convert(["a.pdf", "b.pdf"])
 
+    def test_extra_option_of_a_tool(self):
+        stdin = io.StringIO("P\n")
+        stdin.isatty = lambda: True
+        with mock.patch("sys.stdin", stdin), mock.patch.object(base, "clear_screen"):
+            self.assertIsNone(base.select_files_to_convert(["a.puml"], extra=("p", "Paste")))
+
     def test_ctrl_c_in_a_tool_returns_to_the_menu(self):
         converter = mock.Mock(input_extensions=[".pdf"])
         converter.convert.side_effect = KeyboardInterrupt

@@ -2,6 +2,28 @@ from .config import load_config
 
 _TRANSLATIONS = {
     "en": {
+        "grp_diagrams": "Diagrams",
+        "t_puml": "PlantUML Diagram",
+        "puml_no_java": "Java was not found. This tool requires Java 11 or later: https://adoptium.net",
+        "puml_old_java": "This version of PlantUML needs a newer Java: https://adoptium.net",
+        "puml_missing": "PlantUML is not on this computer yet. It is only needed once.",
+        "puml_get_prompt": "1: Download it from GitHub ({size} MB), 2: I already have the .jar file, 0: back",
+        "puml_path_prompt": "Path of the .jar file (0 = back)",
+        "puml_downloading": "Downloading {url}",
+        "puml_downloaded": "PlantUML saved in {path}",
+        "puml_bad_download": "the downloaded file is not the expected one and was deleted",
+        "puml_download_error": "Could not get PlantUML: {e}",
+        "puml_paste_option": "Paste PlantUML code",
+        "puml_paste_help": "Paste the code. It ends with the @enduml line, or with a line that only has a dot.",
+        "puml_no_code": "No code was pasted.",
+        "puml_default_name": "diagram",
+        "puml_name_prompt": "Name for the file",
+        "puml_saved": "Code saved in {file}",
+        "puml_format_prompt": "Format (1: PNG image, 2: SVG, can be enlarged without losing quality, 3: Text)",
+        "puml_dpi_prompt": "Image quality (1: 96 DPI, for screen, 2: 300 DPI, for printing)",
+        "puml_converting": "Drawing {file}...",
+        "puml_no_result": "PlantUML did not create any image.",
+
         "goodbye": "Goodbye!",
         "cancelled": "Operation cancelled.",
         "filename": "File",
@@ -51,7 +73,7 @@ _TRANSLATIONS = {
         
         # Prompts and Lists
         "select_file_prompt": "Files to convert (1,3 or 2-4), A = all, 0 = back",
-        "select_menu_prompt": "Select a tool (0-13)",
+        "select_menu_prompt": "Select a tool (0-14)",
         "found_files": "Found {count} files matching {exts} for '{tool}'.",
         "summary_msg": "Successfully converted {success} files. Failed: {fail}.",
         
@@ -92,6 +114,28 @@ _TRANSLATIONS = {
         "vid_err_ffmpeg": "Error: FFmpeg was not found in your system's PATH. Video compression requires FFmpeg."
     },
     "es": {
+        "grp_diagrams": "Diagramas",
+        "t_puml": "Diagrama PlantUML",
+        "puml_no_java": "No se encontró Java. Esta herramienta necesita Java 11 o posterior: https://adoptium.net",
+        "puml_old_java": "Esta versión de PlantUML necesita un Java más reciente: https://adoptium.net",
+        "puml_missing": "PlantUML aún no está en este equipo. Solo hace falta conseguirlo una vez.",
+        "puml_get_prompt": "1: Descargarlo de GitHub ({size} MB), 2: Ya tengo el archivo .jar, 0: volver",
+        "puml_path_prompt": "Ruta del archivo .jar (0 = volver)",
+        "puml_downloading": "Descargando {url}",
+        "puml_downloaded": "PlantUML guardado en {path}",
+        "puml_bad_download": "el archivo descargado no es el esperado y se ha borrado",
+        "puml_download_error": "No se pudo obtener PlantUML: {e}",
+        "puml_paste_option": "Pegar código PlantUML",
+        "puml_paste_help": "Pega el código. Termina con la línea @enduml o con una línea que solo tenga un punto.",
+        "puml_no_code": "No se pegó ningún código.",
+        "puml_default_name": "diagrama",
+        "puml_name_prompt": "Nombre del archivo",
+        "puml_saved": "Código guardado en {file}",
+        "puml_format_prompt": "Formato (1: Imagen PNG, 2: SVG, se amplía sin perder calidad, 3: Texto)",
+        "puml_dpi_prompt": "Calidad de imagen (1: 96 DPI, para pantalla, 2: 300 DPI, para imprimir)",
+        "puml_converting": "Dibujando {file}...",
+        "puml_no_result": "PlantUML no creó ninguna imagen.",
+
         "goodbye": "¡Hasta luego!",
         "cancelled": "Operación cancelada.",
         "filename": "Archivo",
@@ -141,7 +185,7 @@ _TRANSLATIONS = {
         
         # Prompts y Listas
         "select_file_prompt": "Archivos a convertir (1,3 o 2-4), T = todos, 0 = volver",
-        "select_menu_prompt": "Elige una herramienta (0-13)",
+        "select_menu_prompt": "Elige una herramienta (0-14)",
         "found_files": "Encontrados {count} archivos que coinciden con {exts} para '{tool}'.",
         "summary_msg": "Convertidos con éxito {success} archivos. Fallidos: {fail}.",
         
