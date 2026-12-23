@@ -8,7 +8,6 @@ name = "local-toolbox-cli"
 description = "Convert and compress documents, spreadsheets, images and videos locally from your terminal."
 readme = "README.md"
 requires-python = ">=3.8"
-license = { text = "MIT" }
 authors = [{ name = "Adrián Rodríguez Jorge" }]
 keywords = ["cli", "converter", "compression", "pdf", "markdown", "plantuml", "offline"]
 classifiers = [
@@ -18,7 +17,8 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Topic :: Utilities",
 ]
-dynamic = ["version", "dependencies"]
+# The license is in setup.cfg: the new format of this file does not work with Python 3.8
+dynamic = ["version", "dependencies", "license"]
 
 [project.scripts]
 tb = "toolbox_cli.toolbox:main"
