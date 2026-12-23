@@ -15,6 +15,13 @@ jobs:
       matrix:
         os: [windows-latest, ubuntu-latest]
         python-version: ["3.8", "3.12", "3.14"]
+        exclude:
+          # Python 3.8 is not available on the newest Ubuntu
+          - os: ubuntu-latest
+            python-version: "3.8"
+        include:
+          - os: ubuntu-24.04
+            python-version: "3.8"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
@@ -24,6 +31,11 @@ jobs:
           python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: toolbox_cli/requirements.txt
+      - name: Install FFmpeg and LibreOffice
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends ffmpeg libreoffice-writer libreoffice-draw
       - name: Install
         run: python -m pip install .
       - name: Check the tb command

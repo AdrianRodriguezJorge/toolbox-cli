@@ -7,27 +7,17 @@ import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from helpers import ToolTestCase
 
 import fitz
 import pandas as pd
 from PIL import Image
 
-from toolbox_cli import BackToMenu, __version__, base, config, get_converter_by_id, toolbox, uninstall_deps
+from toolbox_cli import BackToMenu, __version__, base, config, toolbox, uninstall_deps
 
 
-class ConverterTests(unittest.TestCase):
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.addCleanup(os.chdir, os.getcwd())
-        os.chdir(tmp.name)
-
-    def convert(self, tool_id, filename, answers=""):
-        # A StringIO is not a TTY, so the file selection menu is skipped
-        with mock.patch("sys.stdin", io.StringIO(answers)):
-            return get_converter_by_id(tool_id).convert([filename])
-
+class ConverterTests(ToolTestCase):
     def csv_to_excel(self, data):
         with open("data.csv", "wb") as f:
             f.write(data)
@@ -36,12 +26,12 @@ class ConverterTests(unittest.TestCase):
 
     def test_image_converter_prompts(self):
         Image.new("RGB", (8, 8)).save("a.png")
-        self.assertEqual(self.convert(9, "a.png", "jpg\n"), (1, 0))
+        self.assertEqual(self.convert(9, "a.png", answers="jpg\n"), (1, 0))
         self.assertTrue(os.path.exists("a.jpg"))
 
     def test_compression_keeps_dotted_name(self):
         Image.effect_noise((64, 64), 50).convert("RGB").save("report.v2.png", compress_level=0)
-        self.assertEqual(self.convert(12, "report.v2.png", "1\n"), (1, 0))
+        self.assertEqual(self.convert(12, "report.v2.png", answers="1\n"), (1, 0))
         self.assertTrue(os.path.exists("report.v2_compressed.png"))
 
     def test_video_compression_keeps_dotted_name(self):
@@ -54,7 +44,7 @@ class ConverterTests(unittest.TestCase):
 
         with mock.patch("shutil.which", return_value="ffmpeg"), \
                 mock.patch("subprocess.run", side_effect=fake_ffmpeg):
-            self.assertEqual(self.convert(13, "clip.v2.mp4", "2\n2\n"), (1, 0))
+            self.assertEqual(self.convert(13, "clip.v2.mp4", answers="2\n2\n"), (1, 0))
         self.assertTrue(os.path.exists("clip.v2_compressed.mp4"))
 
     def test_svg_to_ico(self):
@@ -75,7 +65,7 @@ class ConverterTests(unittest.TestCase):
         os.makedirs("doc")
         with open("doc/page_01.png", "w") as f:
             f.write("original")
-        self.assertEqual(self.convert(11, "doc.pdf", "1\n"), (1, 0))
+        self.assertEqual(self.convert(11, "doc.pdf", answers="1\n"), (1, 0))
         with open("doc/page_01.png") as f:
             self.assertEqual(f.read(), "original")
         self.assertTrue(os.path.exists("doc_1/page_01.png"))
@@ -96,12 +86,12 @@ class ConverterTests(unittest.TestCase):
     def test_jpg_is_never_offered_lossless(self):
         Image.effect_noise((64, 64), 50).convert("RGB").save("a.jpg", quality=95)
         # "1" (lossless) is rejected and asked again
-        self.assertEqual(self.convert(12, "a.jpg", "1\n2\n"), (1, 0))
+        self.assertEqual(self.convert(12, "a.jpg", answers="1\n2\n"), (1, 0))
         self.assertLess(os.path.getsize("a_compressed.jpg"), os.path.getsize("a.jpg"))
 
     def test_larger_results_are_discarded(self):
         Image.effect_noise((64, 64), 50).convert("RGB").save("a.jpg", quality=20)
-        self.assertEqual(self.convert(12, "a.jpg", "3\n100\n"), (0, 0))
+        self.assertEqual(self.convert(12, "a.jpg", answers="3\n100\n"), (0, 0))
         self.assertEqual(os.listdir("."), ["a.jpg"])
 
     def test_cancelled_video_leaves_no_partial_file(self):
@@ -116,7 +106,7 @@ class ConverterTests(unittest.TestCase):
         with mock.patch("shutil.which", return_value="ffmpeg"), \
                 mock.patch("subprocess.run", side_effect=cancelled), \
                 self.assertRaises(KeyboardInterrupt):
-            self.convert(13, "clip.mp4", "2\n2\n")
+            self.convert(13, "clip.mp4", answers="2\n2\n")
         self.assertEqual(os.listdir("."), ["clip.mp4"])
 
     def test_word_tables_keep_their_place(self):

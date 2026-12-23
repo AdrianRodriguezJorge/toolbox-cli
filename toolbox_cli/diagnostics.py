@@ -10,6 +10,7 @@ PYTHON_PACKAGES = {
     "python-pptx": "pptx",
     "pandas": "pandas",
     "openpyxl": "openpyxl",
+    "xlrd": "xlrd",
     "markdown": "markdown",
 }
 

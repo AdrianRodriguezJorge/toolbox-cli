@@ -1,9 +1,11 @@
+import datetime
 import io
 import os
 import sys
 import subprocess
 import shutil
 import re
+import tempfile
 from .base import (
     BaseConverter,
     get_matching_files,
@@ -22,6 +24,47 @@ def _size_change(orig_size, new_size):
     """Describe how much smaller or larger the new file is."""
     pct = (1 - new_size / orig_size) * 100
     return get_text("size_smaller" if pct >= 0 else "size_larger", pct=f"{abs(pct):.1f}")
+
+
+def _upgrade_legacy_file(filename, temp_dir):
+    """Save a .doc or .ppt file as .docx or .pptx in temp_dir using Office. Returns the new path."""
+    import win32com.client
+    source = os.path.abspath(filename)
+    name, ext = os.path.splitext(os.path.basename(filename))
+    target = os.path.join(temp_dir, name + ext.lower() + "x")
+
+    if ext.lower() == ".doc":
+        word = win32com.client.DispatchEx("Word.Application")
+        try:
+            doc = word.Documents.Open(source, ReadOnly=True)
+            doc.SaveAs2(target, FileFormat=16)  # 16 = wdFormatXMLDocument
+            doc.Close(False)
+        finally:
+            word.Quit()
+    else:
+        # PowerPoint only runs once: this may be the window the user is working in
+        powerpoint = win32com.client.DispatchEx("PowerPoint.Application")
+        in_use = bool(powerpoint.Visible)
+        try:
+            pres = powerpoint.Presentations.Open(source, ReadOnly=True, WithWindow=False)
+            pres.SaveAs(target, 24)  # 24 = ppSaveAsOpenXMLPresentation
+            pres.Close()
+        finally:
+            if not in_use:
+                powerpoint.Quit()
+    return target
+
+
+def _convert_with_libreoffice(filename, output_filter, output_path, options=()):
+    """Convert with LibreOffice in a temporary folder, so no existing file is overwritten."""
+    with tempfile.TemporaryDirectory() as temp_dir:
+        cmd = ["libreoffice", "--headless", *options, "--convert-to", output_filter, "--outdir", temp_dir, filename]
+        subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        # LibreOffice exits with 0 even when it could not convert the file
+        results = os.listdir(temp_dir)
+        if not results:
+            raise RuntimeError(get_text("err_libre_output"))
+        shutil.move(os.path.join(temp_dir, results[0]), output_path)
 
 
 def _open_image(filename):
@@ -179,6 +222,8 @@ class PdfToMarkdownConverter(BaseConverter):
                 doc = fitz.open(filename)
                 markdown_lines = []
                 
+                list_item = re.compile(r"^(?:[-*+•]|\d+[.)])\s+(?=\S)")
+                
                 # Add titles and metadata structure
                 markdown_lines.append(f"# {os.path.splitext(filename)[0]}")
                 markdown_lines.append("\n---\n")
@@ -199,9 +244,9 @@ class PdfToMarkdownConverter(BaseConverter):
                         # Detect potential headings (capitalized, short)
                         if len(cleaned) < 60 and cleaned.isupper() and not cleaned.endswith((".", ",", ";")):
                             markdown_lines.append(f"\n### {cleaned}\n")
-                        # Detect list items
-                        elif cleaned.startswith(("-", "*", "+", "•")) or (cleaned[0].isdigit() and cleaned.split(".")[0].isdigit()):
-                            markdown_lines.append(f"\n* {cleaned.lstrip('-*+•0123456789. ')}")
+                        # Detect list items ("- text", "1. text"), but not plain numbers such as "3.5 kg"
+                        elif list_item.match(cleaned):
+                            markdown_lines.append(f"\n* {list_item.sub('', cleaned)}")
                         else:
                             markdown_lines.append(cleaned)
                     
@@ -259,26 +304,17 @@ class PptToMarkdownConverter(BaseConverter):
             # Check legacy vs modern ppt format
             _, ext = os.path.splitext(filename)
             pptx_filename = filename
-            temp_created = False
+            temp_dir = None
             
-            # Convert legacy .ppt to .pptx via Word COM if on Windows
+            # Convert the legacy format first, using Office
             if ext.lower() == ".ppt":
                 if sys.platform.startswith('win'):
+                    temp_dir = tempfile.mkdtemp()
                     try:
-                        import win32com.client
                         print_info(get_text("status_legacy", file=filename))
-                        powerpoint = win32com.client.DispatchEx("PowerPoint.Application")
-                        abs_in = os.path.abspath(filename)
-                        temp_pptx = os.path.abspath("temp_conversion_powerpoint.pptx")
-                        
-                        pres = powerpoint.Presentations.Open(abs_in, WithWindow=False)
-                        pres.SaveAs(temp_pptx, 24)  # 24 = ppSaveAsOpenXMLPresentation
-                        pres.Close()
-                        powerpoint.Quit()
-                        
-                        pptx_filename = "temp_conversion_powerpoint.pptx"
-                        temp_created = True
+                        pptx_filename = _upgrade_legacy_file(filename, temp_dir)
                     except Exception as e:
+                        shutil.rmtree(temp_dir, ignore_errors=True)
                         print_error(get_text("err_general", file=filename, e=e))
                         fail_count += 1
                         continue
@@ -320,11 +356,8 @@ class PptToMarkdownConverter(BaseConverter):
                 print_error(get_text("err_general", file=filename, e=e))
                 fail_count += 1
             finally:
-                if temp_created and os.path.exists("temp_conversion_powerpoint.pptx"):
-                    try:
-                        os.remove("temp_conversion_powerpoint.pptx")
-                    except Exception:
-                        pass
+                if temp_dir:
+                    shutil.rmtree(temp_dir, ignore_errors=True)
 
         return success_count, fail_count
 
@@ -377,26 +410,17 @@ class DocxToMarkdownConverter(BaseConverter):
         for filename in selected_files:
             _, ext = os.path.splitext(filename)
             docx_filename = filename
-            temp_created = False
+            temp_dir = None
             
-            # Convert legacy doc to docx using Word COM
+            # Convert the legacy format first, using Office
             if ext.lower() == ".doc":
                 if sys.platform.startswith('win'):
+                    temp_dir = tempfile.mkdtemp()
                     try:
-                        import win32com.client
                         print_info(get_text("status_legacy", file=filename))
-                        word = win32com.client.DispatchEx("Word.Application")
-                        abs_in = os.path.abspath(filename)
-                        temp_docx = os.path.abspath("temp_conversion_word.docx")
-                        
-                        doc = word.Documents.Open(abs_in)
-                        doc.SaveAs2(temp_docx, FileFormat=16)  # 16 = wdFormatXMLDocument
-                        doc.Close()
-                        word.Quit()
-                        
-                        docx_filename = "temp_conversion_word.docx"
-                        temp_created = True
+                        docx_filename = _upgrade_legacy_file(filename, temp_dir)
                     except Exception as e:
+                        shutil.rmtree(temp_dir, ignore_errors=True)
                         print_error(get_text("err_general", file=filename, e=e))
                         fail_count += 1
                         continue
@@ -451,11 +475,8 @@ class DocxToMarkdownConverter(BaseConverter):
                 print_error(get_text("err_general", file=filename, e=e))
                 fail_count += 1
             finally:
-                if temp_created and os.path.exists("temp_conversion_word.docx"):
-                    try:
-                        os.remove("temp_conversion_word.docx")
-                    except Exception:
-                        pass
+                if temp_dir:
+                    shutil.rmtree(temp_dir, ignore_errors=True)
 
         return success_count, fail_count
 
@@ -497,19 +518,23 @@ class ExcelToCsvConverter(BaseConverter):
         for filename in selected_files:
             try:
                 print_info(get_text("status_reading", file=filename))
-                excel_file = pd.ExcelFile(filename)
                 name, _ = os.path.splitext(filename)
-                
-                for sheet_name in excel_file.sheet_names:
-                    df = excel_file.parse(sheet_name)
-                    # Clean sheet name for filename compatibility
-                    clean_sheet = re.sub(r'[\\/*?:\[\]]', "_", sheet_name)
-                    csv_filename = f"{name}_{clean_sheet}.csv"
-                    output_path = get_unique_output_path(csv_filename, ".csv")
+                with pd.ExcelFile(filename) as excel_file:
+                    for sheet_name in excel_file.sheet_names:
+                        # Keep the stored values: pandas would turn the text "00123" into 123
+                        df = excel_file.parse(sheet_name, dtype=object)
+                        for col in df.columns:
+                            values = df[col].dropna()
+                            if len(values) and all(isinstance(v, datetime.datetime) for v in values):
+                                df[col] = pd.to_datetime(df[col])  # written without 00:00:00
+                        # Clean sheet name for filename compatibility
+                        clean_sheet = re.sub(r'[\\/*?:\[\]]', "_", sheet_name)
+                        csv_filename = f"{name}_{clean_sheet}.csv"
+                        output_path = get_unique_output_path(csv_filename, ".csv")
                     
-                    df.to_csv(output_path, index=False, encoding="utf-8")
-                    print_success(get_text("status_converted", output=os.path.basename(output_path)))
-                    
+                        df.to_csv(output_path, index=False, encoding="utf-8")
+                        print_success(get_text("status_converted", output=os.path.basename(output_path)))
+
                 success_count += 1
             except Exception as e:
                 print_error(get_text("err_general", file=filename, e=e))
@@ -1110,13 +1135,7 @@ class WordToPdfConverter(BaseConverter):
                     pdf_path = get_unique_output_path(filename, ".pdf")
                     print_info(get_text("status_converting", input=filename, output=os.path.basename(pdf_path)))
                     
-                    cmd = ["libreoffice", "--headless", "--convert-to", "pdf", filename]
-                    subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                    
-                    # Move output if renamed
-                    generated_name = os.path.splitext(filename)[0] + ".pdf"
-                    if generated_name != pdf_path and os.path.exists(generated_name):
-                        shutil.move(generated_name, pdf_path)
+                    _convert_with_libreoffice(filename, "pdf", pdf_path)
                         
                     print_success(get_text("status_converted", output=os.path.basename(pdf_path)))
                     success_count += 1
@@ -1233,12 +1252,9 @@ class PdfToWordConverter(BaseConverter):
                     docx_path = get_unique_output_path(filename, ".docx")
                     print_info(get_text("status_converting", input=filename, output=os.path.basename(docx_path)))
                     
-                    cmd = ["libreoffice", "--headless", "--convert-to", "docx", filename]
-                    subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                    
-                    generated_name = os.path.splitext(filename)[0] + ".docx"
-                    if generated_name != docx_path and os.path.exists(generated_name):
-                        shutil.move(generated_name, docx_path)
+                    # Without this filter LibreOffice opens PDFs as drawings, which cannot be saved as DOCX
+                    _convert_with_libreoffice(filename, "docx:MS Word 2007 XML", docx_path,
+                                              options=["--infilter=writer_pdf_import"])
                         
                     print_success(get_text("status_converted", output=os.path.basename(docx_path)))
                     success_count += 1
