@@ -16,6 +16,9 @@ from .base import (
 )
 from .i18n import get_text
 
+if HAS_RICH:
+    from rich.prompt import Prompt, IntPrompt
+
 # ==========================================
 # 1. Image to ICO Converter
 # ==========================================
