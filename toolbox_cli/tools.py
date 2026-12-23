@@ -1,9 +1,11 @@
+import datetime
 import io
 import os
 import sys
 import subprocess
 import shutil
 import re
+import tempfile
 from .base import (
     BaseConverter,
     get_matching_files,
@@ -13,13 +15,56 @@ from .base import (
     print_info,
     print_success,
     print_error,
-    print_summary,
-    HAS_RICH
+    ask
 )
 from .i18n import get_text
 
-if HAS_RICH:
-    from rich.prompt import Prompt, IntPrompt
+
+def _size_change(orig_size, new_size):
+    """Describe how much smaller or larger the new file is."""
+    pct = (1 - new_size / orig_size) * 100
+    return get_text("size_smaller" if pct >= 0 else "size_larger", pct=f"{abs(pct):.1f}")
+
+
+def _upgrade_legacy_file(filename, temp_dir):
+    """Save a .doc or .ppt file as .docx or .pptx in temp_dir using Office. Returns the new path."""
+    import win32com.client
+    source = os.path.abspath(filename)
+    name, ext = os.path.splitext(os.path.basename(filename))
+    target = os.path.join(temp_dir, name + ext.lower() + "x")
+
+    if ext.lower() == ".doc":
+        word = win32com.client.DispatchEx("Word.Application")
+        try:
+            doc = word.Documents.Open(source, ReadOnly=True)
+            doc.SaveAs2(target, FileFormat=16)  # 16 = wdFormatXMLDocument
+            doc.Close(False)
+        finally:
+            word.Quit()
+    else:
+        # PowerPoint only runs once: this may be the window the user is working in
+        powerpoint = win32com.client.DispatchEx("PowerPoint.Application")
+        in_use = bool(powerpoint.Visible)
+        try:
+            pres = powerpoint.Presentations.Open(source, ReadOnly=True, WithWindow=False)
+            pres.SaveAs(target, 24)  # 24 = ppSaveAsOpenXMLPresentation
+            pres.Close()
+        finally:
+            if not in_use:
+                powerpoint.Quit()
+    return target
+
+
+def _convert_with_libreoffice(filename, output_filter, output_path, options=()):
+    """Convert with LibreOffice in a temporary folder, so no existing file is overwritten."""
+    with tempfile.TemporaryDirectory() as temp_dir:
+        cmd = ["libreoffice", "--headless", *options, "--convert-to", output_filter, "--outdir", temp_dir, filename]
+        subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        # LibreOffice exits with 0 even when it could not convert the file
+        results = os.listdir(temp_dir)
+        if not results:
+            raise RuntimeError(get_text("err_libre_output"))
+        shutil.move(os.path.join(temp_dir, results[0]), output_path)
 
 
 def _open_image(filename):
@@ -89,7 +134,7 @@ class ImageToIcoConverter(BaseConverter):
 
     @property
     def output_extension_desc(self) -> str:
-        return "ICO (16x16 to 256x256)"
+        return "ICO"
 
     def convert(self, files: list) -> tuple:
         selected_files = select_files_to_convert(files, self.name)
@@ -99,7 +144,7 @@ class ImageToIcoConverter(BaseConverter):
         try:
             from PIL import Image
         except ImportError:
-            print_error("Pillow library is missing. Run install.bat first.")
+            print_error(get_text("err_missing_lib", lib="Pillow"))
             return 0, len(selected_files)
 
         success_count = 0
@@ -136,68 +181,6 @@ class ImageToIcoConverter(BaseConverter):
 
 
 # ==========================================
-# 2. PDF to Image Converter
-# ==========================================
-class PdfToImageConverter(BaseConverter):
-    @property
-    def id(self) -> int:
-        return 11
-
-    @property
-    def name(self) -> str:
-        return get_text("t_pdf_to_img")
-
-    @property
-    def input_extensions(self) -> list:
-        return [".pdf"]
-
-    @property
-    def output_extension_desc(self) -> str:
-        return "PNG"
-
-    def convert(self, files: list) -> tuple:
-        selected_files = select_files_to_convert(files, self.name)
-        if not selected_files:
-            return 0, 0
-
-        try:
-            import fitz  # PyMuPDF
-        except ImportError:
-            print_error("PyMuPDF (fitz) library is missing. Run install.bat first.")
-            return 0, len(selected_files)
-
-        success_count = 0
-        fail_count = 0
-
-        for filename in selected_files:
-            try:
-                print_info(f"Extracting pages from PDF: {filename}...")
-                doc = fitz.open(filename)
-                name, _ = os.path.splitext(filename)
-                
-                for page_num in range(len(doc)):
-                    page = doc.load_page(page_num)
-                    # Use 300 DPI high resolution zoom matrix
-                    zoom = 300 / 72
-                    matrix = fitz.Matrix(zoom, zoom)
-                    pix = page.get_pixmap(matrix=matrix)
-                    
-                    page_filename = f"{name}_page_{page_num + 1}.png"
-                    unique_page_path = get_unique_output_path(page_filename, ".png")
-                    
-                    pix.save(unique_page_path)
-                    print_success(get_text("status_converted", output=os.path.basename(unique_page_path)))
-                
-                doc.close()
-                success_count += 1
-            except Exception as e:
-                print_error(get_text("err_general", file=filename, e=e))
-                fail_count += 1
-
-        return success_count, fail_count
-
-
-# ==========================================
 # 3. PDF to Markdown Converter
 # ==========================================
 class PdfToMarkdownConverter(BaseConverter):
@@ -225,7 +208,7 @@ class PdfToMarkdownConverter(BaseConverter):
         try:
             import fitz
         except ImportError:
-            print_error("PyMuPDF (fitz) library is missing. Run install.bat first.")
+            print_error(get_text("err_missing_lib", lib="PyMuPDF (fitz)"))
             return 0, len(selected_files)
 
         success_count = 0
@@ -238,6 +221,8 @@ class PdfToMarkdownConverter(BaseConverter):
                 
                 doc = fitz.open(filename)
                 markdown_lines = []
+                
+                list_item = re.compile(r"^(?:[-*+•]|\d+[.)])\s+(?=\S)")
                 
                 # Add titles and metadata structure
                 markdown_lines.append(f"# {os.path.splitext(filename)[0]}")
@@ -259,9 +244,9 @@ class PdfToMarkdownConverter(BaseConverter):
                         # Detect potential headings (capitalized, short)
                         if len(cleaned) < 60 and cleaned.isupper() and not cleaned.endswith((".", ",", ";")):
                             markdown_lines.append(f"\n### {cleaned}\n")
-                        # Detect list items
-                        elif cleaned.startswith(("-", "*", "+", "•")) or (cleaned[0].isdigit() and cleaned.split(".")[0].isdigit()):
-                            markdown_lines.append(f"\n* {cleaned.lstrip('-*+•0123456789. ')}")
+                        # Detect list items ("- text", "1. text"), but not plain numbers such as "3.5 kg"
+                        elif list_item.match(cleaned):
+                            markdown_lines.append(f"\n* {list_item.sub('', cleaned)}")
                         else:
                             markdown_lines.append(cleaned)
                     
@@ -309,7 +294,7 @@ class PptToMarkdownConverter(BaseConverter):
         try:
             from pptx import Presentation
         except ImportError:
-            print_error("python-pptx library is missing. Run install.bat first.")
+            print_error(get_text("err_missing_lib", lib="python-pptx"))
             return 0, len(selected_files)
 
         success_count = 0
@@ -319,31 +304,22 @@ class PptToMarkdownConverter(BaseConverter):
             # Check legacy vs modern ppt format
             _, ext = os.path.splitext(filename)
             pptx_filename = filename
-            temp_created = False
+            temp_dir = None
             
-            # Convert legacy .ppt to .pptx via Word COM if on Windows
+            # Convert the legacy format first, using Office
             if ext.lower() == ".ppt":
                 if sys.platform.startswith('win'):
+                    temp_dir = tempfile.mkdtemp()
                     try:
-                        import win32com.client
-                        print_info("Converting legacy .ppt to .pptx using PowerPoint COM...")
-                        powerpoint = win32com.client.DispatchEx("PowerPoint.Application")
-                        abs_in = os.path.abspath(filename)
-                        temp_pptx = os.path.abspath("temp_conversion_powerpoint.pptx")
-                        
-                        pres = powerpoint.Presentations.Open(abs_in, WithWindow=False)
-                        pres.SaveAs(temp_pptx, 24)  # 24 = ppSaveAsOpenXMLPresentation
-                        pres.Close()
-                        powerpoint.Quit()
-                        
-                        pptx_filename = "temp_conversion_powerpoint.pptx"
-                        temp_created = True
+                        print_info(get_text("status_legacy", file=filename))
+                        pptx_filename = _upgrade_legacy_file(filename, temp_dir)
                     except Exception as e:
-                        print_error(f"Could not convert legacy PowerPoint file: {e}")
+                        shutil.rmtree(temp_dir, ignore_errors=True)
+                        print_error(get_text("err_general", file=filename, e=e))
                         fail_count += 1
                         continue
                 else:
-                    print_error("Converting legacy .ppt requires Microsoft PowerPoint on Windows.")
+                    print_error(get_text("err_legacy_os", ext=".ppt"))
                     fail_count += 1
                     continue
 
@@ -380,11 +356,8 @@ class PptToMarkdownConverter(BaseConverter):
                 print_error(get_text("err_general", file=filename, e=e))
                 fail_count += 1
             finally:
-                if temp_created and os.path.exists("temp_conversion_powerpoint.pptx"):
-                    try:
-                        os.remove("temp_conversion_powerpoint.pptx")
-                    except Exception:
-                        pass
+                if temp_dir:
+                    shutil.rmtree(temp_dir, ignore_errors=True)
 
         return success_count, fail_count
 
@@ -409,6 +382,15 @@ class DocxToMarkdownConverter(BaseConverter):
     def output_extension_desc(self) -> str:
         return "MD"
 
+    @staticmethod
+    def _table_to_markdown(table):
+        rows = [[cell.text.strip().replace("|", "\\|").replace("\n", "<br>") for cell in row.cells] for row in table.rows]
+        if not rows:
+            return []
+        lines = ["| " + " | ".join(cells) + " |" for cells in rows]
+        lines.insert(1, "| " + " | ".join(["---"] * len(rows[0])) + " |")
+        return [""] + lines + [""]
+
     def convert(self, files: list) -> tuple:
         selected_files = select_files_to_convert(files, self.name)
         if not selected_files:
@@ -416,8 +398,10 @@ class DocxToMarkdownConverter(BaseConverter):
 
         try:
             from docx import Document
+            from docx.table import Table
+            from docx.text.paragraph import Paragraph
         except ImportError:
-            print_error("python-docx library is missing. Run install.bat first.")
+            print_error(get_text("err_missing_lib", lib="python-docx"))
             return 0, len(selected_files)
 
         success_count = 0
@@ -426,31 +410,22 @@ class DocxToMarkdownConverter(BaseConverter):
         for filename in selected_files:
             _, ext = os.path.splitext(filename)
             docx_filename = filename
-            temp_created = False
+            temp_dir = None
             
-            # Convert legacy doc to docx using Word COM
+            # Convert the legacy format first, using Office
             if ext.lower() == ".doc":
                 if sys.platform.startswith('win'):
+                    temp_dir = tempfile.mkdtemp()
                     try:
-                        import win32com.client
-                        print_info("Converting legacy .doc to .docx using Word COM...")
-                        word = win32com.client.DispatchEx("Word.Application")
-                        abs_in = os.path.abspath(filename)
-                        temp_docx = os.path.abspath("temp_conversion_word.docx")
-                        
-                        doc = word.Documents.Open(abs_in)
-                        doc.SaveAs2(temp_docx, FileFormat=16)  # 16 = wdFormatXMLDocument
-                        doc.Close()
-                        word.Quit()
-                        
-                        docx_filename = "temp_conversion_word.docx"
-                        temp_created = True
+                        print_info(get_text("status_legacy", file=filename))
+                        docx_filename = _upgrade_legacy_file(filename, temp_dir)
                     except Exception as e:
-                        print_error(f"Could not convert legacy Word file: {e}")
+                        shutil.rmtree(temp_dir, ignore_errors=True)
+                        print_error(get_text("err_general", file=filename, e=e))
                         fail_count += 1
                         continue
                 else:
-                    print_error("Converting legacy .doc requires Microsoft Word on Windows.")
+                    print_error(get_text("err_legacy_os", ext=".doc"))
                     fail_count += 1
                     continue
 
@@ -465,7 +440,14 @@ class DocxToMarkdownConverter(BaseConverter):
                 markdown_lines.append(f"# Document: {os.path.splitext(filename)[0]}")
                 markdown_lines.append("\n---\n")
                 
-                for p in doc.paragraphs:
+                # Walk the body so tables stay where they are in the document
+                for element in doc.element.body.iterchildren():
+                    if element.tag.endswith("}tbl"):
+                        markdown_lines.extend(self._table_to_markdown(Table(element, doc)))
+                        continue
+                    if not element.tag.endswith("}p"):
+                        continue
+                    p = Paragraph(element, doc)
                     style = p.style.name.lower()
                     text = p.text.strip()
                     if not text:
@@ -484,18 +466,6 @@ class DocxToMarkdownConverter(BaseConverter):
                     else:
                         markdown_lines.append(text)
                 
-                # Parse tables in document
-                for table in doc.tables:
-                    markdown_lines.append("\n")
-                    headers = [cell.text.strip() for cell in table.rows[0].cells]
-                    markdown_lines.append("| " + " | ".join(headers) + " |")
-                    markdown_lines.append("| " + " | ".join(["---"] * len(headers)) + " |")
-                    
-                    for row in table.rows[1:]:
-                        row_cells = [cell.text.strip().replace("\n", "<br>") for cell in row.cells]
-                        markdown_lines.append("| " + " | ".join(row_cells) + " |")
-                    markdown_lines.append("\n")
-
                 with open(output_path, "w", encoding="utf-8") as f:
                     f.write("\n".join(markdown_lines))
                     
@@ -505,11 +475,8 @@ class DocxToMarkdownConverter(BaseConverter):
                 print_error(get_text("err_general", file=filename, e=e))
                 fail_count += 1
             finally:
-                if temp_created and os.path.exists("temp_conversion_word.docx"):
-                    try:
-                        os.remove("temp_conversion_word.docx")
-                    except Exception:
-                        pass
+                if temp_dir:
+                    shutil.rmtree(temp_dir, ignore_errors=True)
 
         return success_count, fail_count
 
@@ -542,7 +509,7 @@ class ExcelToCsvConverter(BaseConverter):
         try:
             import pandas as pd
         except ImportError:
-            print_error("pandas library is missing. Run install.bat first.")
+            print_error(get_text("err_missing_lib", lib="pandas"))
             return 0, len(selected_files)
 
         success_count = 0
@@ -550,20 +517,24 @@ class ExcelToCsvConverter(BaseConverter):
 
         for filename in selected_files:
             try:
-                print_info(f"Reading workbook sheets: {filename}...")
-                excel_file = pd.ExcelFile(filename)
+                print_info(get_text("status_reading", file=filename))
                 name, _ = os.path.splitext(filename)
-                
-                for sheet_name in excel_file.sheet_names:
-                    df = excel_file.parse(sheet_name)
-                    # Clean sheet name for filename compatibility
-                    clean_sheet = re.sub(r'[\\/*?:\[\]]', "_", sheet_name)
-                    csv_filename = f"{name}_{clean_sheet}.csv"
-                    output_path = get_unique_output_path(csv_filename, ".csv")
+                with pd.ExcelFile(filename) as excel_file:
+                    for sheet_name in excel_file.sheet_names:
+                        # Keep the stored values: pandas would turn the text "00123" into 123
+                        df = excel_file.parse(sheet_name, dtype=object)
+                        for col in df.columns:
+                            values = df[col].dropna()
+                            if len(values) and all(isinstance(v, datetime.datetime) for v in values):
+                                df[col] = pd.to_datetime(df[col])  # written without 00:00:00
+                        # Clean sheet name for filename compatibility
+                        clean_sheet = re.sub(r'[\\/*?:\[\]]', "_", sheet_name)
+                        csv_filename = f"{name}_{clean_sheet}.csv"
+                        output_path = get_unique_output_path(csv_filename, ".csv")
                     
-                    df.to_csv(output_path, index=False, encoding="utf-8")
-                    print_success(get_text("status_converted", output=os.path.basename(output_path)))
-                    
+                        df.to_csv(output_path, index=False, encoding="utf-8")
+                        print_success(get_text("status_converted", output=os.path.basename(output_path)))
+
                 success_count += 1
             except Exception as e:
                 print_error(get_text("err_general", file=filename, e=e))
@@ -600,7 +571,7 @@ class CsvToExcelConverter(BaseConverter):
         try:
             import pandas as pd
         except ImportError:
-            print_error("pandas library is missing. Run install.bat first.")
+            print_error(get_text("err_missing_lib", lib="pandas"))
             return 0, len(selected_files)
 
         success_count = 0
@@ -654,7 +625,7 @@ class MarkdownToHtmlConverter(BaseConverter):
         try:
             import markdown
         except ImportError:
-            print_error("markdown library is missing. Run install.bat first.")
+            print_error(get_text("err_missing_lib", lib="markdown"))
             return 0, len(selected_files)
 
         success_count = 0
@@ -849,7 +820,7 @@ class ImageConverter(BaseConverter):
 
     @property
     def output_extension_desc(self) -> str:
-        return "PNG, JPG, WEBP, BMP"
+        return get_text("out_other")
 
     def convert(self, files: list) -> tuple:
         selected_files = select_files_to_convert(files, self.name)
@@ -858,21 +829,12 @@ class ImageConverter(BaseConverter):
 
         # Ask target format
         print()
-        if HAS_RICH:
-            target_ext = Prompt.ask(get_text("img_conv_prompt"), choices=["png", "jpg", "webp", "bmp"]).strip().lower()
-        else:
-            target_ext = input(f"{get_text('img_conv_prompt')}: ").strip().lower()
-
-        if target_ext not in ["png", "jpg", "webp", "bmp"]:
-            print_error("Invalid format choice.")
-            return 0, len(selected_files)
-
-        target_ext = f".{target_ext}"
+        target_ext = "." + ask(get_text("img_conv_prompt"), ["png", "jpg", "webp", "bmp"])
         
         try:
             from PIL import Image
         except ImportError:
-            print_error("Pillow library is missing. Run install.bat first.")
+            print_error(get_text("err_missing_lib", lib="Pillow"))
             return 0, len(selected_files)
 
         success_count = 0
@@ -925,37 +887,34 @@ class ImageCompressionConverter(BaseConverter):
 
     @property
     def output_extension_desc(self) -> str:
-        return "Compressed Images"
+        return get_text("out_same")
 
     def convert(self, files: list) -> tuple:
         selected_files = select_files_to_convert(files, self.name)
         if not selected_files:
             return 0, 0
 
-        print()
-        if HAS_RICH:
-            mode = Prompt.ask(get_text("img_comp_prompt"), choices=["1", "2", "3"]).strip()
-        else:
-            mode = input(f"{get_text('img_comp_prompt')} (1-3): ").strip()
+        # JPG is always lossy, so lossless compression is only offered for other formats
+        def is_jpg(name):
+            return name.lower().endswith((".jpg", ".jpeg"))
 
-        quality = 85
+        print()
+        if all(is_jpg(f) for f in selected_files):
+            mode = ask(get_text("img_comp_prompt_jpg"), ["2", "3"], default="2")
+        else:
+            mode = ask(get_text("img_comp_prompt"), ["1", "2", "3"], default="2")
+
         if mode == "1":
             quality = 100  # Lossless
         elif mode == "2":
             quality = 65   # High compression
-        elif mode == "3":
-            try:
-                if HAS_RICH:
-                    quality = IntPrompt.ask(get_text("img_quality_prompt"))
-                else:
-                    quality = int(input(f"{get_text('img_quality_prompt')}: ").strip())
-            except ValueError:
-                quality = 85
+        else:
+            quality = int(ask(get_text("img_quality_prompt"), [str(i) for i in range(1, 101)], default="85"))
 
         try:
             from PIL import Image
         except ImportError:
-            print_error("Pillow library is missing. Run install.bat first.")
+            print_error(get_text("err_missing_lib", lib="Pillow"))
             return 0, len(selected_files)
 
         success_count = 0
@@ -963,6 +922,10 @@ class ImageCompressionConverter(BaseConverter):
 
         for filename in selected_files:
             try:
+                if mode == "1" and is_jpg(filename):
+                    print_info(get_text("img_skip_jpg", file=filename))
+                    continue
+
                 name, ext = os.path.splitext(filename)
                 output_path = get_unique_output_path(f"{name}_compressed{ext}", ext.lower())
                 print_info(get_text("status_converting", input=filename, output=os.path.basename(output_path)))
@@ -984,9 +947,12 @@ class ImageCompressionConverter(BaseConverter):
                 
                 orig_size = os.path.getsize(filename)
                 new_size = os.path.getsize(output_path)
-                pct = (1 - (new_size / orig_size)) * 100
+                if new_size >= orig_size:
+                    os.remove(output_path)
+                    print_info(get_text("img_not_smaller", file=filename))
+                    continue
                 
-                print_success(f"{get_text('status_converted', output=os.path.basename(output_path))} ({pct:.1f}% space saved)")
+                print_success(f"{get_text('status_converted', output=os.path.basename(output_path))} ({_size_change(orig_size, new_size)})")
                 success_count += 1
             except Exception as e:
                 print_error(get_text("err_general", file=filename, e=e))
@@ -1013,7 +979,7 @@ class VideoCompressionConverter(BaseConverter):
 
     @property
     def output_extension_desc(self) -> str:
-        return "MP4 (H.264 or H.265)"
+        return "MP4"
 
     def convert(self, files: list) -> tuple:
         # Check if FFmpeg is in system PATH
@@ -1026,17 +992,9 @@ class VideoCompressionConverter(BaseConverter):
             return 0, 0
 
         print()
-        if HAS_RICH:
-            codec_choice = Prompt.ask(get_text("vid_codec_prompt"), choices=["1", "2"]).strip()
-        else:
-            codec_choice = input(f"{get_text('vid_codec_prompt')} (1-2): ").strip()
-
+        codec_choice = ask(get_text("vid_codec_prompt"), ["1", "2"], default="1")
         codec = "libx265" if codec_choice == "1" else "libx264"
-
-        if HAS_RICH:
-            crf_choice = Prompt.ask(get_text("vid_crf_prompt"), choices=["1", "2", "3"]).strip()
-        else:
-            crf_choice = input(f"{get_text('vid_crf_prompt')} (1-3): ").strip()
+        crf_choice = ask(get_text("vid_crf_prompt"), ["1", "2", "3"], default="2")
 
         # Set Constant Rate Factor (CRF) for H.264 / H.265 quality targeting
         if crf_choice == "1":
@@ -1069,13 +1027,18 @@ class VideoCompressionConverter(BaseConverter):
                 # Prevent popup console windows in Windows environments
                 creationflags = subprocess.CREATE_NO_WINDOW if sys.platform.startswith('win') else 0
                 
-                subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=creationflags)
+                try:
+                    subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=creationflags)
+                except BaseException:
+                    # Failed or cancelled with Ctrl+C: do not leave a broken video behind
+                    if os.path.exists(output_path):
+                        os.remove(output_path)
+                    raise
                 
                 orig_size = os.path.getsize(filename)
                 new_size = os.path.getsize(output_path)
-                pct = (1 - (new_size / orig_size)) * 100
                 
-                print_success(f"{get_text('status_converted', output=os.path.basename(output_path))} ({pct:.1f}% space saved)")
+                print_success(f"{get_text('status_converted', output=os.path.basename(output_path))} ({_size_change(orig_size, new_size)})")
                 success_count += 1
             except Exception as e:
                 print_error(get_text("err_general", file=filename, e=e))
@@ -1127,43 +1090,44 @@ class WordToPdfConverter(BaseConverter):
                 print_error(get_text("err_com_init", e=e))
                 return 0, len(selected_files)
 
-            for filename in selected_files:
-                filepath = os.path.abspath(filename)
-                pdf_path = get_unique_output_path(filename, ".pdf")
-                
-                # Resolve short directory paths to bypass emojis bugs inside win32com client
-                dir_path = os.path.dirname(filepath)
-                import ctypes
-                buf = ctypes.create_unicode_buffer(500)
-                ctypes.windll.kernel32.GetShortPathNameW(dir_path, buf, 500)
-                short_dir = buf.value
-                
-                if short_dir:
-                    filepath_short = os.path.join(short_dir, os.path.basename(filepath))
-                    pdf_path_short = os.path.join(short_dir, os.path.basename(pdf_path))
-                else:
-                    filepath_short = filepath
-                    pdf_path_short = pdf_path
-                    
-                try:
-                    print_info(get_text("status_converting", input=filename, output=os.path.basename(pdf_path)))
-                    doc = word.Documents.Open(filepath_short)
-                    doc.SaveAs2(pdf_path_short, FileFormat=17) # 17 = wdFormatPDF
-                    doc.Close()
-                    print_success(get_text("status_converted", output=os.path.basename(pdf_path)))
-                    success_count += 1
-                except Exception as e:
-                    print_error(get_text("err_general", file=filename, e=e))
-                    fail_count += 1
-                    
             try:
-                word.Quit()
-            except Exception:
-                pass
+                for filename in selected_files:
+                    filepath = os.path.abspath(filename)
+                    pdf_path = get_unique_output_path(filename, ".pdf")
+                
+                    # Resolve short directory paths to bypass emojis bugs inside win32com client
+                    dir_path = os.path.dirname(filepath)
+                    import ctypes
+                    buf = ctypes.create_unicode_buffer(500)
+                    ctypes.windll.kernel32.GetShortPathNameW(dir_path, buf, 500)
+                    short_dir = buf.value
+                
+                    if short_dir:
+                        filepath_short = os.path.join(short_dir, os.path.basename(filepath))
+                        pdf_path_short = os.path.join(short_dir, os.path.basename(pdf_path))
+                    else:
+                        filepath_short = filepath
+                        pdf_path_short = pdf_path
+                    
+                    try:
+                        print_info(get_text("status_converting", input=filename, output=os.path.basename(pdf_path)))
+                        doc = word.Documents.Open(filepath_short)
+                        doc.SaveAs2(pdf_path_short, FileFormat=17) # 17 = wdFormatPDF
+                        doc.Close()
+                        print_success(get_text("status_converted", output=os.path.basename(pdf_path)))
+                        success_count += 1
+                    except Exception as e:
+                        print_error(get_text("err_general", file=filename, e=e))
+                        fail_count += 1
+            finally:
+                try:
+                    word.Quit()
+                except Exception:
+                    pass
         else:
             # Linux / macOS fallback using LibreOffice headless command
             if not shutil.which("libreoffice"):
-                print_error("LibreOffice binary not found. Headless docx-pdf conversion requires LibreOffice.")
+                print_error(get_text("err_no_libre"))
                 return 0, len(selected_files)
                 
             for filename in selected_files:
@@ -1171,13 +1135,7 @@ class WordToPdfConverter(BaseConverter):
                     pdf_path = get_unique_output_path(filename, ".pdf")
                     print_info(get_text("status_converting", input=filename, output=os.path.basename(pdf_path)))
                     
-                    cmd = ["libreoffice", "--headless", "--convert-to", "pdf", filename]
-                    subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                    
-                    # Move output if renamed
-                    generated_name = os.path.splitext(filename)[0] + ".pdf"
-                    if generated_name != pdf_path and os.path.exists(generated_name):
-                        shutil.move(generated_name, pdf_path)
+                    _convert_with_libreoffice(filename, "pdf", pdf_path)
                         
                     print_success(get_text("status_converted", output=os.path.basename(pdf_path)))
                     success_count += 1
@@ -1248,44 +1206,45 @@ class PdfToWordConverter(BaseConverter):
                 print_error(get_text("err_com_init", e=e))
                 return 0, len(selected_files)
 
-            for filename in selected_files:
-                filepath = os.path.abspath(filename)
-                docx_path = get_unique_output_path(filename, ".docx")
-                
-                # Resolve short directory paths to bypass emojis bugs inside win32com client
-                dir_path = os.path.dirname(filepath)
-                import ctypes
-                buf = ctypes.create_unicode_buffer(500)
-                ctypes.windll.kernel32.GetShortPathNameW(dir_path, buf, 500)
-                short_dir = buf.value
-                
-                if short_dir:
-                    filepath_short = os.path.join(short_dir, os.path.basename(filepath))
-                    docx_path_short = os.path.join(short_dir, os.path.basename(docx_path))
-                else:
-                    filepath_short = filepath
-                    docx_path_short = docx_path
-                    
-                try:
-                    print_info(get_text("status_converting", input=filename, output=os.path.basename(docx_path)))
-                    doc = word.Documents.Open(filepath_short, ConfirmConversions=False)
-                    doc.SaveAs2(docx_path_short, FileFormat=16) # 16 = wdFormatXMLDocument
-                    doc.Close()
-                    print_success(get_text("status_converted", output=os.path.basename(docx_path)))
-                    success_count += 1
-                except Exception as e:
-                    print_error(get_text("err_general", file=filename, e=e))
-                    fail_count += 1
-                    
             try:
-                word.Quit()
-            except Exception:
-                pass
+                for filename in selected_files:
+                    filepath = os.path.abspath(filename)
+                    docx_path = get_unique_output_path(filename, ".docx")
+                
+                    # Resolve short directory paths to bypass emojis bugs inside win32com client
+                    dir_path = os.path.dirname(filepath)
+                    import ctypes
+                    buf = ctypes.create_unicode_buffer(500)
+                    ctypes.windll.kernel32.GetShortPathNameW(dir_path, buf, 500)
+                    short_dir = buf.value
+                
+                    if short_dir:
+                        filepath_short = os.path.join(short_dir, os.path.basename(filepath))
+                        docx_path_short = os.path.join(short_dir, os.path.basename(docx_path))
+                    else:
+                        filepath_short = filepath
+                        docx_path_short = docx_path
+                    
+                    try:
+                        print_info(get_text("status_converting", input=filename, output=os.path.basename(docx_path)))
+                        doc = word.Documents.Open(filepath_short, ConfirmConversions=False)
+                        doc.SaveAs2(docx_path_short, FileFormat=16) # 16 = wdFormatXMLDocument
+                        doc.Close()
+                        print_success(get_text("status_converted", output=os.path.basename(docx_path)))
+                        success_count += 1
+                    except Exception as e:
+                        print_error(get_text("err_general", file=filename, e=e))
+                        fail_count += 1
+            finally:
+                try:
+                    word.Quit()
+                except Exception:
+                    pass
         else:
             # Fallback for Linux / macOS - LibreOffice conversion from PDF to Word is poor, 
             # so we inform the user or do a pdf-docx import if LibreOffice handles it
             if not shutil.which("libreoffice"):
-                print_error("LibreOffice binary not found. PDF-docx conversion requires LibreOffice on Unix.")
+                print_error(get_text("err_no_libre"))
                 return 0, len(selected_files)
                 
             for filename in selected_files:
@@ -1293,12 +1252,9 @@ class PdfToWordConverter(BaseConverter):
                     docx_path = get_unique_output_path(filename, ".docx")
                     print_info(get_text("status_converting", input=filename, output=os.path.basename(docx_path)))
                     
-                    cmd = ["libreoffice", "--headless", "--convert-to", "docx", filename]
-                    subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                    
-                    generated_name = os.path.splitext(filename)[0] + ".docx"
-                    if generated_name != docx_path and os.path.exists(generated_name):
-                        shutil.move(generated_name, docx_path)
+                    # Without this filter LibreOffice opens PDFs as drawings, which cannot be saved as DOCX
+                    _convert_with_libreoffice(filename, "docx:MS Word 2007 XML", docx_path,
+                                              options=["--infilter=writer_pdf_import"])
                         
                     print_success(get_text("status_converted", output=os.path.basename(docx_path)))
                     success_count += 1
@@ -1310,16 +1266,16 @@ class PdfToWordConverter(BaseConverter):
 
 
 # ==========================================
-# 14. PDF to High-Quality Image Folder
+# 14. PDF to Image Folder
 # ==========================================
-class PdfToImageFolderConverter(BaseConverter):
+class PdfToImageConverter(BaseConverter):
     @property
     def id(self) -> int:
-        return 14
+        return 11
 
     @property
     def name(self) -> str:
-        return get_text("t_pdf_to_img_folder")
+        return get_text("t_pdf_to_img")
 
     @property
     def input_extensions(self) -> list:
@@ -1327,17 +1283,20 @@ class PdfToImageFolderConverter(BaseConverter):
 
     @property
     def output_extension_desc(self) -> str:
-        return "PNG Folder (HQ)"
+        return get_text("out_png_folder")
 
     def convert(self, files: list) -> tuple:
         selected_files = select_files_to_convert(files, self.name)
         if not selected_files:
             return 0, 0
 
+        print()
+        dpi = {"1": 300, "2": 400}[ask(get_text("pdf_dpi_prompt"), ["1", "2"], default="1")]
+
         try:
             import fitz  # PyMuPDF
         except ImportError:
-            print_error("PyMuPDF (fitz) library is missing. Run install.bat first.")
+            print_error(get_text("err_missing_lib", lib="PyMuPDF (fitz)"))
             return 0, len(selected_files)
 
         success_count = 0
@@ -1363,8 +1322,7 @@ class PdfToImageFolderConverter(BaseConverter):
                 
                 for page_num in range(total_pages):
                     page = doc.load_page(page_num)
-                    # Use a very high resolution zoom matrix (400 DPI) for maximum quality
-                    zoom = 400 / 72
+                    zoom = dpi / 72
                     matrix = fitz.Matrix(zoom, zoom)
                     pix = page.get_pixmap(matrix=matrix)
                     
@@ -1399,8 +1357,7 @@ CONVERTERS = [
     ImageToIcoConverter(),
     PdfToImageConverter(),
     ImageCompressionConverter(),
-    VideoCompressionConverter(),
-    PdfToImageFolderConverter()
+    VideoCompressionConverter()
 ]
 
 def get_converter_by_id(cid: int):

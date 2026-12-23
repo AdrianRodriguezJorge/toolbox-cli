@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+# "toolbox-cli" is already taken on PyPI; the command is still "tb"
+name = "local-toolbox-cli"
+description = "Convert and compress documents, spreadsheets, images and videos locally from your terminal."
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+authors = [{ name = "Adrian Rodriguez Jorge" }]
+keywords = ["cli", "converter", "compression", "pdf", "markdown", "offline"]
+classifiers = [
+    "Environment :: Console",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Utilities",
+]
+dynamic = ["version", "dependencies"]
+
+[project.scripts]
+tb = "toolbox_cli.toolbox:main"
+
+[project.urls]
+Homepage = "https://github.com/AdrianRodriguezJorge/toolbox-cli"
+Issues = "https://github.com/AdrianRodriguezJorge/toolbox-cli/issues"
+Releases = "https://github.com/AdrianRodriguezJorge/toolbox-cli/releases"
+
+[tool.setuptools]
+packages = ["toolbox_cli"]
+
+[tool.setuptools.package-data]
+toolbox_cli = ["requirements.txt"]
+
+[tool.setuptools.dynamic]
+version = { attr = "toolbox_cli.__version__" }
+dependencies = { file = ["toolbox_cli/requirements.txt"] }
