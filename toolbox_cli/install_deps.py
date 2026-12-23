@@ -4,6 +4,11 @@ import subprocess
 import importlib.util
 import json
 
+try:
+    from . import uninstall_deps
+except ImportError:  # run as a script by install.bat
+    import uninstall_deps
+
 # Home configuration path
 CONFIG_FILE = os.path.expanduser("~/.toolbox_cli.json")
 
@@ -40,6 +45,7 @@ _MSGS = {
         "reg_path": "[INFO] Registering path in your environment variables...",
         "path_added": "Successfully registered folder in PATH.",
         "path_exists": "Folder is already registered in PATH.",
+        "path_error": "[ERROR] The folder could not be registered. Add it to your PATH manually: {folder}",
         "ready_title": "TOOLBOX CLI IS READY TO BE USED",
         "instr_1": "1. Open a NEW terminal (CMD or PowerShell) to refresh PATH.",
         "instr_2": "2. Navigate to the directory containing your files.",
@@ -64,6 +70,7 @@ _MSGS = {
         "reg_path": "[INFO] Registrando ruta en tus variables de entorno...",
         "path_added": "Ruta registrada en PATH exitosamente.",
         "path_exists": "La ruta ya está registrada en PATH.",
+        "path_error": "[ERROR] No se pudo registrar la carpeta. Añádela manualmente a tu PATH: {folder}",
         "ready_title": "TOOLBOX CLI ESTÁ LISTO PARA USARSE",
         "instr_1": "1. Abre una NUEVA terminal (CMD o PowerShell) para refrescar el PATH.",
         "instr_2": "2. Navega al directorio que contiene tus archivos.",
@@ -97,23 +104,30 @@ def msg(key, lang, **kwargs):
         return text.format(**kwargs)
     return text
 
-def register_path():
-    """Register the install directory in the user's PATH (Windows only)."""
+def register_path(target_dir=None):
+    """Add the install directory to the user's PATH, keeping every other entry untouched.
+
+    Returns "ADDED", "EXISTS" or "ERROR" (None outside Windows).
+    """
     if not sys.platform.startswith('win'):
-        return
-    target_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        return None
+    target_dir = target_dir or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     try:
-        result = subprocess.run(
-            ["powershell", "-Command",
-             f"$p = [Environment]::GetEnvironmentVariable('PATH','User');"
-             f"if(-not ($p -split ';' -contains '{target_dir}'))"
-             f"{{ [Environment]::SetEnvironmentVariable('PATH',$p+';{target_dir}','User'); 'ADDED' }}"
-             f"else{{ 'EXISTS' }}"],
-            capture_output=True, text=True
-        )
-        return result.stdout.strip()
-    except Exception:
-        return "EXISTS"
+        import winreg
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, uninstall_deps.ENV_KEY, 0,
+                                winreg.KEY_READ | winreg.KEY_SET_VALUE) as key:
+            try:
+                current, value_type = winreg.QueryValueEx(key, "Path")
+            except FileNotFoundError:
+                current, value_type = "", winreg.REG_EXPAND_SZ
+            if uninstall_deps.strip_path_entry(current, target_dir) != current:
+                return "EXISTS"
+            updated = f"{current.rstrip(';')};{target_dir}" if current.strip(";") else target_dir
+            winreg.SetValueEx(key, "Path", 0, value_type, updated)
+        uninstall_deps.notify_environment_change()
+        return "ADDED"
+    except OSError:
+        return "ERROR"
 
 def main():
     # ── Step 1: Language selection (FIRST, so all subsequent messages use it) ──
@@ -211,6 +225,9 @@ def main():
     result = register_path()
     if result == "ADDED":
         print(msg("path_added", lang))
+    elif result == "ERROR":
+        print(msg("path_error", lang, folder=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        sys.exit(1)
     else:
         print(msg("path_exists", lang))
 

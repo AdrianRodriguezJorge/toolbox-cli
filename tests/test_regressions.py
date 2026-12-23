@@ -14,7 +14,7 @@ import fitz
 import pandas as pd
 from PIL import Image
 
-from toolbox_cli import BackToMenu, __version__, base, config, toolbox, uninstall_deps
+from toolbox_cli import BackToMenu, __version__, base, config, install_deps, toolbox, uninstall_deps
 
 
 class ConverterTests(ToolTestCase):
@@ -223,6 +223,23 @@ class UninstallPathTests(unittest.TestCase):
                 self.assertFalse(uninstall_deps.remove_path(r"C:\tools\toolbox-cli", "en"))
             self.assertEqual(winreg.QueryValueEx(key, "Path"),
                              (r"%USERPROFILE%\bin;C:\tools\toolbox-cli-old", winreg.REG_EXPAND_SZ))
+
+    @unittest.skipUnless(sys.platform.startswith("win"), "Windows registry")
+    def test_register_path_keeps_the_other_entries(self):
+        import winreg
+        target = r"C:\Mis cosas\Año d'Or\toolbox-cli"
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, self.TEST_KEY) as key:
+            self.addCleanup(winreg.DeleteKey, winreg.HKEY_CURRENT_USER, self.TEST_KEY)
+            with mock.patch.object(uninstall_deps, "ENV_KEY", self.TEST_KEY), \
+                    mock.patch.object(uninstall_deps, "notify_environment_change"):
+                self.assertEqual(install_deps.register_path(target), "ADDED")
+                self.assertEqual(winreg.QueryValueEx(key, "Path")[0], target)
+
+                winreg.SetValueEx(key, "Path", 0, winreg.REG_EXPAND_SZ, r"%USERPROFILE%\bin;")
+                self.assertEqual(install_deps.register_path(target), "ADDED")
+                self.assertEqual(install_deps.register_path(target), "EXISTS")
+            self.assertEqual(winreg.QueryValueEx(key, "Path"),
+                             (r"%USERPROFILE%\bin;" + target, winreg.REG_EXPAND_SZ))
 
 
 if __name__ == "__main__":
