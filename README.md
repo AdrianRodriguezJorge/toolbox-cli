@@ -1,6 +1,7 @@
 # 🛠️ Toolbox CLI (`tb`)
 
 [![Python Version](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/)
+[![Tests](https://github.com/AdrianRodriguezJorge/toolbox-cli/actions/workflows/tests.yml/badge.svg)](https://github.com/AdrianRodriguezJorge/toolbox-cli/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Offline Ready](https://img.shields.io/badge/Offline-100%25-green.svg)](#)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)](#)
@@ -11,33 +12,41 @@ Unlike traditional online web converters, **Toolbox CLI** processes all files lo
 
 ---
 
-## 🚀 Quick Start & Global Installation
+## 🚀 Installation
 
-Follow these steps to install **Toolbox CLI** globally on your system:
+You need [Python 3.8+](https://www.python.org/downloads/). Choose **one** of these two options.
 
-### 1. Clone the Repository
-Open a terminal and clone the repository into your preferred tools directory (e.g., `C:\Program Files\toolbox-cli` or a custom tools folder in your user path):
+### Option A: pipx (recommended, any system)
+
+[pipx](https://pipx.pypa.io/) installs Toolbox CLI in its own environment, so it never conflicts with your other Python packages:
+
 ```bash
-git clone https://github.com/AdrianRodriguezJorge/toolbox-cli.git
+pipx install https://github.com/AdrianRodriguezJorge/toolbox-cli/archive/refs/heads/main.zip
 ```
 
-### 2. Run the Installer
-Navigate to the cloned directory and run the installer script:
-```cmd
-cd toolbox-cli
-install.bat
-```
+Don't have pipx? Run `python -m pip install --user pipx`, then `python -m pipx ensurepath`, and open a new terminal.
 
-The installer will automatically:
-- Install and upgrade all required Python dependencies (`requirements.txt`) silently in your global environment.
-- Register the installation folder in your User `PATH` environment variable.
-- Prompt you to select your preferred interface language (English or Spanish).
+### Option B: installer script (Windows)
 
-### 3. Start Using It
-Open a **NEW** terminal window (CMD or PowerShell) in any folder containing files you want to convert, type the following command, and press Enter:
-```cmd
+1. [Download the latest release](https://github.com/AdrianRodriguezJorge/toolbox-cli/releases/latest) and unzip it in a permanent folder, or clone the repository.
+2. Double-click `install.bat`. It asks for your language, installs the dependencies in your global Python and adds the folder to your user `PATH`.
+
+Do not move the folder afterwards: the `tb` command runs from it.
+
+### Start using it
+
+Open a **new** terminal in the folder that contains your files and run:
+
+```bash
 tb
 ```
+
+| Command | What it does |
+|---|---|
+| `tb` | Opens the interactive menu |
+| `tb --lang es` | Changes the language (`en` or `es`) |
+| `tb --version` | Shows the installed version |
+| `tb --help` | Shows the available options |
 
 ---
 
@@ -56,6 +65,8 @@ toolbox-cli/
 │   ├── requirements.txt    # Python requirements manifest
 │   ├── tools.py            # Implementation of the 13 converter strategies
 │   └── toolbox.py          # Main CLI console runner interface
+├── tests/                  # Automated tests
+├── pyproject.toml          # Package metadata (pipx / pip installation)
 ├── install.bat             # Double-click script to install dependencies and register PATH
 ├── uninstall.bat           # Double-click script to remove from PATH and clean up
 ├── tb.cmd                  # Global CMD/PowerShell launcher alias (command 'tb')
@@ -90,7 +101,7 @@ toolbox-cli/
 | **8** | **CSV to Excel** | `.csv` | `.xlsx` | Compiles raw structured CSVs into a styled workbook. |
 | **9** | **Image Converter** | `.png`, `.jpg`, `.webp`, `.bmp` | Multiple choices | Batch or single image format transposition. |
 | **10**| **Image to ICO** | `.png`, `.jpg`, `.jpeg`, `.svg` | `.ico` (16px to 256px) | Smart square padding resizing to prevent image distortion. |
-| **11**| **PDF to PNG** | `.pdf` | `.png` | High-fidelity individual page extraction at **300 DPI**. |
+| **11**| **PDF to Images** | `.pdf` | Folder of `.png` | Every page at **300 or 400 DPI** in its own new folder. |
 | **12**| **Image Compression** | `.png`, `.jpg`, `.webp` | Match Input | Space-saving adaptive compression (lossy and lossless modes). |
 | **13**| **Video Compression** | `.mp4`, `.mkv`, `.avi`, `.mov`... | `.mp4` (H.264 / H.265) | Quality-targeted local compression using FFmpeg. |
 
@@ -99,8 +110,8 @@ toolbox-cli/
 ## ⚙️ System Requirements
 
 To leverage the full capability of all tools:
-1. **Microsoft Office** (Installed locally on Windows) is required for native Word and PowerPoint conversions.
-2. **FFmpeg** (Installed and added to your system's PATH) is required for video compression. Get it from [ffmpeg.org](https://ffmpeg.org/).
+1. **Microsoft Office** on Windows is required for Word ↔ PDF (tools 1 and 2) and for the old `.doc` and `.ppt` formats. On Linux and macOS, tools 1 and 2 use **LibreOffice** instead.
+2. **FFmpeg** (Installed and added to your system's PATH) is required for video compression (tool 13). Get it from [ffmpeg.org](https://ffmpeg.org/).
 
 ---
 
@@ -121,33 +132,21 @@ This will launch the interactive menu where you can:
 4. Execute the conversion
 
 ### Batch Conversions
-Convert multiple files at once by selecting them through the interactive interface. The tool will process all selected files sequentially.
+In the file list, type `2` for one file, `1,3` or `2-4` for several, `A` for all, or `0` to go back. Press `Ctrl+C` during a conversion to cancel it and return to the menu.
 
 ### Language Selection
-On first run, you'll be prompted to choose between English or Spanish. This preference is saved locally and can be changed anytime through the application settings.
+The interface is available in English and Spanish. `install.bat` asks for it, and you can change it at any time with `tb --lang en` or `tb --lang es`.
 
 ---
 
 ## 🗑️ Uninstallation
 
-### Automatic Uninstallation (Recommended)
-Simply run the uninstaller script from your installation directory:
-```cmd
-uninstall.bat
-```
+**Installed with pipx:** run `pipx uninstall local-toolbox-cli`.
 
-This will automatically:
-- Remove the installation folder from your system `PATH`
-- Clean up configuration files from `%APPDATA%\toolbox-cli`
-- Update your environment variables
-
-**After uninstalling:**
-- Close all terminal windows
-- Open a **NEW** terminal window
-- Verify the removal with: `tb` (should show "command not recognized")
+**Installed with `install.bat`:** run `uninstall.bat` from the installation folder. It removes the folder from your `PATH` and deletes your saved settings. Then delete the folder and open a new terminal. The Python packages stay installed, because other programs may use them.
 
 ### Manual Uninstallation
-If you prefer to uninstall manually:
+If `uninstall.bat` does not work:
 
 1. **Remove from PATH**:
    - Press `Win + X` and select "System"
@@ -160,8 +159,8 @@ If you prefer to uninstall manually:
    - Simply delete the `toolbox-cli` folder from your system
 
 3. **Clean up Configuration** (Optional):
-   - Configuration files are stored in: `%APPDATA%\toolbox-cli`
-   - Delete this folder if you want to remove all saved settings and preferences
+   - Settings are stored in the `.toolbox_cli.json` file in your user folder
+   - Delete it if you want to remove your saved language
 
 4. **Restart Terminal**:
    - Close all terminal windows
@@ -174,8 +173,8 @@ If you prefer to uninstall manually:
 ### Issue: `tb` command not recognized
 **Solution**: 
 - Ensure you opened a **NEW** terminal window after installation
-- Verify `install.bat` completed successfully
-- Check that the installation folder is in your PATH: `echo %PATH%`
+- If you used pipx, run `pipx ensurepath` and open a new terminal
+- If you used `install.bat`, verify that it completed successfully and that the installation folder is in your PATH
 
 ### Issue: Microsoft Office features not working
 **Solution**:
@@ -217,6 +216,8 @@ Contributions are welcome! If you'd like to:
 - Suggest new features
 - Improve documentation
 - Add new conversion tools
+
+Run the tests before opening a pull request: `python -m unittest discover tests`
 
 Please feel free to open an issue or submit a pull request. For major changes, please discuss them in an issue first.
 
