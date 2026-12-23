@@ -1,6 +1,7 @@
 # 🛠️ Toolbox CLI (`tb`)
 
 [![Python Version](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/)
+[![PyPI](https://img.shields.io/pypi/v/local-toolbox-cli.svg)](https://pypi.org/project/local-toolbox-cli/)
 [![Tests](https://github.com/AdrianRodriguezJorge/toolbox-cli/actions/workflows/tests.yml/badge.svg)](https://github.com/AdrianRodriguezJorge/toolbox-cli/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Offline Ready](https://img.shields.io/badge/Offline-100%25-green.svg)](#)
@@ -21,8 +22,10 @@ You need [Python 3.8+](https://www.python.org/downloads/). Choose **one** of the
 [pipx](https://pipx.pypa.io/) installs Toolbox CLI in its own environment, so it never conflicts with your other Python packages:
 
 ```bash
-pipx install https://github.com/AdrianRodriguezJorge/toolbox-cli/archive/refs/heads/main.zip
+pipx install local-toolbox-cli
 ```
+
+To update it later, run `pipx upgrade local-toolbox-cli`.
 
 Don't have pipx? Run `python -m pip install --user pipx`, then `python -m pipx ensurepath`, and open a new terminal.
 
