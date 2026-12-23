@@ -195,6 +195,20 @@ def render(jar, filename, answer, dpi):
         return outputs
 
 
+def open_file(path):
+    """Show a file with the default program of the system. Not being able to is not an error."""
+    path = os.path.abspath(path)
+    try:
+        if sys.platform.startswith("win"):
+            os.startfile(path)
+        else:
+            opener = "open" if sys.platform == "darwin" else "xdg-open"
+            subprocess.Popen([opener, path], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
 class PlantumlConverter(BaseConverter):
     works_without_files = True  # code can be pasted
 
@@ -242,13 +256,20 @@ class PlantumlConverter(BaseConverter):
 
         success_count = 0
         fail_count = 0
+        outputs = []
         for filename in selected_files:
             try:
                 print_info(get_text("puml_converting", file=filename))
-                for output in render(jar, filename, answer, dpi):
+                created = render(jar, filename, answer, dpi)
+                for output in created:
                     print_success(get_text("status_converted", output=output))
+                outputs.extend(created)
                 success_count += 1
             except Exception as e:
                 print_error(get_text("err_general", file=filename, e=e))
                 fail_count += 1
+
+        # Show the result, but never open many windows nor when run by a script
+        if len(outputs) == 1 and sys.stdin.isatty():
+            open_file(outputs[0])
         return success_count, fail_count

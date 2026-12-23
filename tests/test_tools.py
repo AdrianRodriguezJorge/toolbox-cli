@@ -344,6 +344,19 @@ class PlantumlSetupTests(ToolTestCase):
                 uninstall_deps.remove_configs("en")
             self.assertFalse(os.path.exists("sub"))
 
+    def test_only_a_single_result_is_opened(self):
+        for created, opened in ((["a.png"], 1), (["a.png", "a_1.png"], 0)):
+            stdin = io.StringIO("@startuml\nA -> B\n@enduml\nname\n1\n1\n")
+            stdin.isatty = lambda: True
+            with self.subTest(created), mock.patch("sys.stdin", stdin), \
+                    mock.patch("shutil.which", return_value="java"), \
+                    mock.patch.object(plantuml, "_discard_pending_input"), \
+                    mock.patch.object(plantuml, "ensure_jar", return_value="x.jar"), \
+                    mock.patch.object(plantuml, "render", return_value=created), \
+                    mock.patch.object(plantuml, "open_file") as open_file:
+                self.assertEqual(plantuml.PlantumlConverter().convert([]), (1, 0))
+                self.assertEqual(open_file.call_count, opened)
+
     def test_without_java(self):
         with mock.patch("shutil.which", return_value=None):
             self.assertEqual(self.convert(14, "a.puml"), (0, 1))

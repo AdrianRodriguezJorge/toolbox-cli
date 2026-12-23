@@ -105,7 +105,7 @@ toolbox-cli/
 | **11**| **PDF to Images** | `.pdf` | Folder of `.png` | Every page at **300 or 400 DPI** in its own new folder. |
 | **12**| **Image Compression** | `.png`, `.jpg`, `.webp` | Match Input | Space-saving adaptive compression (lossy and lossless modes). |
 | **13**| **Video Compression** | `.mp4`, `.mkv`, `.avi`, `.mov`... | `.mp4` (H.264 / H.265) | Quality-targeted local compression using FFmpeg. |
-| **14**| **PlantUML Diagram** | `.puml`, `.plantuml`, `.wsd` or pasted code | `.png`, `.svg`, `.txt` | 96 or 300 DPI images. Graphviz is not needed. |
+| **14**| **PlantUML Diagram** | `.puml`, `.plantuml`, `.wsd` or pasted code | `.png`, `.svg`, `.txt` | 96 or 300 DPI images. A single result opens automatically. Graphviz is not needed. |
 
 ---
 
